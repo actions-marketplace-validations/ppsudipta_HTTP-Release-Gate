@@ -78,6 +78,8 @@ def main():
         print(f"### HTTP Release Gate · {label}\n", file=summary)
     if "endpoints" in report:
         with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
+            if "readiness" in report:
+                print(report["readiness"]["explanation"] + "\n", file=summary)
             print("| Endpoint | Decision | Success | p95 (ms) | Explanation |", file=summary)
             print("| --- | --- | ---: | ---: | --- |", file=summary)
             for index, row in enumerate(report["endpoints"], 1):

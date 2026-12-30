@@ -39,11 +39,15 @@ def summary(report):
 def versioned(report, args):
     result = {"schema_version": 1, "decision": report["decision"], "enforced": not args.report_only}
     if "endpoints" in report:
+        if "readiness" in report:
+            result["readiness"] = {key: report["readiness"][key] for key in ("outcome", "attempts")}
         return dict(result, kind="suite", checks=[summary(row) for row in report["endpoints"]])
     settings = {"method": args.method, "https": args.https, "keep_alive": args.keep_alive,
                 "workers": args.concurrency or 1, "timeout_ms": args.timeout_ms or 2000}
     if args.deadline_ms is not None:
         settings["deadline_ms"] = args.deadline_ms
+    if args.warm_up:
+        settings["warm_up"] = args.warm_up
     if "baseline" in report:
         return dict(result, kind="comparison", settings=settings,
                     checks=[summary(report["baseline"]), summary(report)],
@@ -86,7 +90,9 @@ def _validate(data):
             or type(settings["workers"]) is not int or not 1 <= settings["workers"] <= 8
             or type(settings["timeout_ms"]) is not int or not 1 <= settings["timeout_ms"] <= 60000
             or "deadline_ms" in settings and (type(settings["deadline_ms"]) is not int
-                                              or not 1 <= settings["deadline_ms"] <= 3600000)):
+                                              or not 1 <= settings["deadline_ms"] <= 3600000)
+            or "warm_up" in settings and (type(settings["warm_up"]) is not int
+                                          or not 1 <= settings["warm_up"] <= 20)):
         raise ValueError
     row = data["checks"][0]
     n, ok = row["samples"], row["successes"]

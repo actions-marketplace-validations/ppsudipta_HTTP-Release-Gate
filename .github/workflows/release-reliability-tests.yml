@@ -208,6 +208,14 @@ jobs:
           kubectl --context kind-release-check-ci create namespace release-check-ci
           kubectl --context kind-release-check-ci -n release-check-ci create configmap products --from-file=tools/ci_service.py
           kubectl --context kind-release-check-ci apply -f tests/kind/deployment.yaml
+      - name: Sign in with the role of the example
+        run: |
+          set -eu
+          sed -e 's/namespace: demo/namespace: release-check-ci/' -e 's/"shop"/"products"/' examples/kubernetes/check-role.yaml |
+            kubectl --context kind-release-check-ci apply -f -
+          token="$(kubectl --context kind-release-check-ci -n release-check-ci create token http-release-gate --duration=30m)"
+          kubectl config set-credentials http-release-gate --token="$token"
+          kubectl config set-context http-release-gate --cluster=kind-release-check-ci --user=http-release-gate
       - name: Verify healthy, slow and invalid HTTP 200 responses through kubectl
         run: python tests/kind/verify.py
       - name: Inspect the isolated pod if the test failed

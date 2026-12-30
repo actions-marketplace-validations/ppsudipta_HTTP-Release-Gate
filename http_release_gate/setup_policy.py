@@ -2,9 +2,15 @@
 import argparse
 import re
 import sys
+from collections import Counter
 from pathlib import Path
 
+from .review import decode
 from .suite import load_policy, parse_policy, read_yaml
+
+_COLLECTION = re.compile(r"https?://schema\.(get)?postman\.com/json/collection/v2\.1\.\d+/.*")
+# Any other header may carry a key.
+_PLAIN_HEADERS = {"accept", "accept-encoding", "accept-language", "cache-control", "content-type", "user-agent"}
 
 _WORKFLOW = """name: HTTP release checks
 on: [pull_request, workflow_dispatch]
@@ -39,6 +45,11 @@ jobs:
 """
 
 
+def literal(route):
+    return (re.fullmatch(r"/[A-Za-z0-9._~/+-]*", route) and "//" not in route
+            and not any(part in {".", ".."} for part in route.split("/")))
+
+
 def import_routes(filename, include_tag=None):
     if include_tag is not None and not include_tag.strip():
         raise ValueError("include-tag must not be empty")
@@ -51,9 +62,7 @@ def import_routes(filename, include_tag=None):
     for route, item in spec["paths"].items():
         get = item.get("get") if isinstance(item, dict) else None
         if (not isinstance(get, dict) or "$ref" in item or "$ref" in get
-                or not re.fullmatch(r"/[A-Za-z0-9._~/+-]*", route) or "//" in route
-                or any(part in {".", ".."} for part in route.split("/"))
-                or item.get("parameters") or get.get("parameters") or "requestBody" in get
+                or not literal(route) or item.get("parameters") or get.get("parameters") or "requestBody" in get
                 or get.get("security", spec.get("security", [])) != []):
             skipped += 1
             continue
@@ -81,6 +90,95 @@ def import_routes(filename, include_tag=None):
     return rows
 
 
+def enabled(rows):
+    return [row for row in rows or [] if not (isinstance(row, dict) and row.get("disabled") is True)]
+
+
+def runs_script(entry):
+    # An export has empty script blocks too.
+    scripts = [event.get("script") or {} for event in enabled(entry.get("event"))]
+    return any(script.get("src") or "".join(script.get("exec") or []).strip() for script in scripts)
+
+
+def split_url(url):
+    if isinstance(url, dict) and "path" in url:
+        host, route = url.get("host") or "", url["path"]
+        host = ".".join(host) if isinstance(host, list) else host
+        route = "/".join(route) if isinstance(route, list) else route.removeprefix("/")
+    else:
+        raw = url["raw"] if isinstance(url, dict) else url
+        host, _, route = re.sub(r"^\w+://", "", re.split("[?#]", raw)[0]).partition("/")
+    return host, "/" + route
+
+
+def skip_reason(request, auth, scripted):
+    if request.get("method", "GET") != "GET":
+        return "method"
+    url = request["url"]
+    host, route = split_url(url)
+    if auth is not None and auth.get("type") != "noauth" or "@" in host:
+        return "authentication"
+    if any(row["key"].strip().lower() not in _PLAIN_HEADERS or "{{" in row["value"]
+           for row in enabled(request.get("header"))):
+        return "header"
+    if scripted:
+        return "script"
+    body = request.get("body") or {}
+    if body and body.get("disabled") is not True and ("mode" not in body or body.get(body["mode"])):
+        return "body"
+    query = url.get("query") if isinstance(url, dict) else None
+    if enabled(query) if isinstance(query, list) else "?" in (url if isinstance(url, str) else url.get("raw") or ""):
+        return "query data"
+    # The host is ignored, but `{{baseUrl}}{{path}}` and `{{baseUrl}}products` hide where the path begins.
+    if not host or re.search(r"}}[^.:]", host) or not literal(route):
+        return "variable or unsupported path"
+    return None
+
+
+def import_collection(filename):
+    routes, skipped = {}, Counter()
+    try:
+        with open(filename, "rb") as source:
+            raw = source.read(2**20 + 1)
+        if len(raw) > 2**20:
+            raise ValueError("file too large")
+        collection = decode(raw)
+        if not _COLLECTION.fullmatch(collection["info"]["schema"]):
+            raise ValueError("another format")
+        waiting = [(collection, None, False)]
+        while waiting:
+            entry, auth, scripted = waiting.pop()
+            if ("item" in entry) == ("request" in entry):
+                raise ValueError("neither a folder nor a request")
+            scripted = scripted or runs_script(entry)
+            settings = entry if "item" in entry else entry["request"]
+            if isinstance(settings, str):
+                settings = {"url": settings}
+            if settings.get("auth") is not None:
+                auth = settings["auth"]
+            if "item" in entry:
+                waiting += [(child, auth, scripted) for child in entry["item"][::-1]]
+                continue
+            try:
+                reason = skip_reason(settings, auth, scripted)
+            except (AttributeError, KeyError, TypeError):
+                reason = "incomplete request"
+            if reason:
+                skipped[reason] += 1
+            else:
+                routes[split_url(settings["url"])[1]] = None
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
+        raise ValueError("expected a local Postman Collection v2.1 JSON file (1 MiB maximum)") from None
+    reasons = ", ".join(f"{reason}: {count}" for reason, count in skipped.most_common())
+    summary = f"Skipped {sum(skipped.values())} requests" + (f" ({reasons})." if reasons else ".")
+    if not routes:
+        raise ValueError(f"no eligible public GET requests. {summary}")
+    if len(routes) > 20:
+        raise ValueError(f"more than 20 eligible routes, trim the local collection. {summary}")
+    print(f"Included {len(routes)} GET routes. {summary} Review before running.")
+    return [{"route": route, "expect-status": 200} for route in routes]
+
+
 def generate(argv):
     parser = argparse.ArgumentParser(prog="http-release-gate init", allow_abbrev=False,
                                      description="Create a local YAML policy without making requests.")
@@ -90,6 +188,7 @@ def generate(argv):
     parser.add_argument("--require-key")
     parser.add_argument("--max-p95-ms", type=int)
     parser.add_argument("--from-openapi", metavar="FILE")
+    parser.add_argument("--from-postman", metavar="FILE", help="import GET requests of a Collection v2.1 file")
     parser.add_argument("--include-tag", metavar="TAG", help="import GET operations with this exact tag")
     parser.add_argument("--output", default="gate.yml")
     parser.add_argument("--github-actions", action="store_true", help="also create a workflow for gate.yml")
@@ -109,8 +208,9 @@ def generate(argv):
         parser.error("--github-actions uses gate.yml in the current directory")
     if args.include_tag is not None and args.from_openapi is None:
         parser.error("--include-tag requires --from-openapi")
-    if args.from_openapi is not None and any(x is not None for x in (args.route, args.ready, args.require_key)):
-        parser.error("choose --from-openapi or explicit route settings")
+    explicit = any(x is not None for x in (args.route, args.ready, args.require_key))
+    if sum((args.from_openapi is not None, args.from_postman is not None, explicit)) > 1:
+        parser.error("choose --from-openapi, --from-postman or explicit route settings")
     try:
         import yaml
     except ImportError:
@@ -118,6 +218,8 @@ def generate(argv):
     try:
         if args.from_openapi is not None:
             rows = import_routes(args.from_openapi, include_tag=args.include_tag)
+        elif args.from_postman is not None:
+            rows = import_collection(args.from_postman)
         else:
             rows = [{"route": args.route if args.route is not None else "/products", "expect-status": 200}]
             if args.require_key is not None:

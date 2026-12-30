@@ -159,6 +159,7 @@ class DeadlineTests(unittest.TestCase):
                             "-subj", "/CN=localhost", "-addext", "subjectAltName=IP:127.0.0.1",
                             "-keyout", key, "-out", cert], check=True, capture_output=True, timeout=30)
             tls = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH)
+            tls.minimum_version = ssl.TLSVersion.TLSv1_2
             tls.load_cert_chain(cert, key)
             self.server.socket = tls.wrap_socket(self.server.socket, server_side=True)
             args = ("--https", "--samples", "1", "--timeout-ms", "10000", "--route")

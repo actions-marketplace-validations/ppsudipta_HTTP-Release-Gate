@@ -1,0 +1,8 @@
+port: 8001
+endpoints:
+  - route: /health
+    require-key: status
+  - name: checkout
+    route: /checkout
+    max-p95-ms: 200
+  - route: /cart

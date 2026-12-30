@@ -1,0 +1,417 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "HTTP Release Gate policy audit v1",
+  "description": "Output of `http-release-gate audit --format json-v1`. Every field is always present. Everything outside `supplied` was found again in the files that `sha256` names.",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "kind",
+    "tool",
+    "deployment",
+    "authorizes_deployment",
+    "report_format",
+    "check",
+    "sha256",
+    "review",
+    "evaluations",
+    "invalid_inputs",
+    "supplied",
+    "limitations"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "kind": {
+      "const": "policy-audit"
+    },
+    "tool": {
+      "description": "The version that made this record and repeated the review.",
+      "type": "object",
+      "required": [
+        "name",
+        "version"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "const": "http-release-gate"
+        },
+        "version": {
+          "type": "string",
+          "pattern": "^[0-9A-Za-z.+-]{1,64}$"
+        }
+      }
+    },
+    "deployment": {
+      "const": "NOT_AUTHORIZED",
+      "description": "A record never authorizes a deployment and does not say that one took place."
+    },
+    "authorizes_deployment": {
+      "const": false,
+      "description": "The same as in the other reports of this tool."
+    },
+    "report_format": {
+      "enum": [
+        "policy-review-v1",
+        "policy-history-v1"
+      ],
+      "description": "The schema of the report, without its file extension."
+    },
+    "check": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "pattern": "^[A-Za-z0-9._-]{1,64}$",
+      "description": "The check that the manifest or the history names, or null without a recorded run."
+    },
+    "sha256": {
+      "description": "The SHA-256 of the bytes of each file. It does not say who made the file.",
+      "type": "object",
+      "required": [
+        "report",
+        "base",
+        "proposed",
+        "manifest"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "report": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "base": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "proposed": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "manifest": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[0-9a-f]{64}$",
+          "description": "The manifest of the run or the whole history, or null without a recorded run."
+        }
+      }
+    },
+    "review": {
+      "description": "What the comparison of the two policies found.",
+      "type": "object",
+      "required": [
+        "engine",
+        "result",
+        "recorded",
+        "synthetic",
+        "findings"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "engine": {
+          "enum": [
+            "k6",
+            "hrg"
+          ]
+        },
+        "result": {
+          "enum": [
+            "REVIEW",
+            "NO_RELAXATION_FOUND",
+            "INCOMPLETE"
+          ],
+          "description": "The `review` of the report. NO_RELAXATION_FOUND is no proof and no approval. INCOMPLETE: a run of the history is invalid."
+        },
+        "recorded": {
+          "description": "The number of recorded runs by what the change of the policy does to them, or null without one.",
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "object",
+              "required": [
+                "newly_accepted",
+                "newly_blocked",
+                "same_decision",
+                "invalid"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "newly_accepted": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 50
+                },
+                "newly_blocked": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 50
+                },
+                "same_decision": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 50
+                },
+                "invalid": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 50
+                }
+              }
+            }
+          ]
+        },
+        "synthetic": {
+          "description": "The number of made-up cases, or null for a history, which has none.",
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "object",
+              "required": [
+                "newly_accepted",
+                "newly_blocked"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "newly_accepted": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 400
+                },
+                "newly_blocked": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 400
+                }
+              }
+            }
+          ]
+        },
+        "findings": {
+          "type": "array",
+          "maxItems": 40,
+          "description": "The endpoints in the order of the report, by their positions in the two policies. Empty for a history.",
+          "items": {
+            "type": "object",
+            "required": [
+              "match",
+              "base_position",
+              "proposed_position",
+              "review"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "match": {
+                "enum": [
+                  "MATCHED",
+                  "REMOVED",
+                  "ADDED"
+                ]
+              },
+              "base_position": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "minimum": 1,
+                "maximum": 20
+              },
+              "proposed_position": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "minimum": 1,
+                "maximum": 20
+              },
+              "review": {
+                "enum": [
+                  "REVIEW",
+                  "NO_RELAXATION_FOUND",
+                  null
+                ],
+                "description": "Null for an added endpoint, which has nothing to compare it with."
+              }
+            }
+          }
+        }
+      }
+    },
+    "evaluations": {
+      "type": "array",
+      "maxItems": 50,
+      "description": "What each policy decides about each recorded run. Made-up cases are never here.",
+      "items": {
+        "type": "object",
+        "required": [
+          "release",
+          "evidence_sha256",
+          "requests",
+          "change",
+          "base",
+          "proposed"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "release": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^[A-Za-z0-9._-]{1,64}$",
+            "description": "The release in the history, or null for a single run."
+          },
+          "evidence_sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "description": "The SHA-256 of the evidence that was read."
+          },
+          "requests": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10000
+          },
+          "change": {
+            "enum": [
+              "NEWLY_ACCEPTED",
+              "NEWLY_BLOCKED",
+              "SAME_DECISION"
+            ]
+          },
+          "base": {
+            "$ref": "#/$defs/evaluation"
+          },
+          "proposed": {
+            "$ref": "#/$defs/evaluation"
+          }
+        }
+      }
+    },
+    "invalid_inputs": {
+      "type": "array",
+      "maxItems": 50,
+      "description": "Runs of the history without a decision. Any other invalid input means that there is no record.",
+      "items": {
+        "type": "object",
+        "required": [
+          "release",
+          "problem"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "release": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9._-]{1,64}$"
+          },
+          "problem": {
+            "enum": [
+              "missing_evidence",
+              "hash_mismatch",
+              "invalid_evidence"
+            ]
+          }
+        }
+      }
+    },
+    "supplied": {
+      "description": "Copied from the options. Nothing here was checked.",
+      "type": "object",
+      "required": [
+        "verified",
+        "release",
+        "revision",
+        "run",
+        "approval"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "verified": {
+          "const": false
+        },
+        "release": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[A-Za-z0-9._-]{1,64}$",
+          "description": "--release"
+        },
+        "revision": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$",
+          "description": "--revision"
+        },
+        "run": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[A-Za-z0-9._-]{1,64}$",
+          "description": "--run"
+        },
+        "approval": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[A-Za-z0-9._-]{1,64}$",
+          "description": "--approval. Null means that none was named, not that there is none."
+        }
+      }
+    },
+    "limitations": {
+      "type": "array",
+      "uniqueItems": true,
+      "minItems": 1,
+      "items": {
+        "enum": [
+          "BOUNDED_SEARCH",
+          "NO_RECORDED_RUN",
+          "RECORDED_RUNS_ONLY",
+          "DIGESTS_DO_NOT_AUTHENTICATE",
+          "SUPPLIED_NOT_VERIFIED",
+          "NO_DEPLOYMENT_DECISION"
+        ]
+      },
+      "description": "What this record does not show. docs/policy-review.md explains each."
+    }
+  },
+  "$defs": {
+    "evaluation": {
+      "type": "object",
+      "required": [
+        "decision",
+        "violated"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "decision": {
+          "enum": [
+            "PASS",
+            "BLOCK",
+            null
+          ],
+          "description": "Null for a policy without a limit, which `evaluate` refuses."
+        },
+        "violated": {
+          "type": "array",
+          "maxItems": 33,
+          "items": {
+            "type": "string",
+            "pattern": "^(group ([1-9]|10): )?(p\\((95|99)\\)<=?[0-9.e+-]+ ms|rate<=?[0-9.e+-]+)$"
+          }
+        }
+      }
+    }
+  }
+}

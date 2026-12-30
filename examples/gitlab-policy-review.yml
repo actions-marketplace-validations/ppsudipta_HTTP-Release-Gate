@@ -1,0 +1,34 @@
+# Review a change of gate.yml in a merge request. No traffic, no credentials, no approval of a deployment.
+policy-review:
+  image: python:3.12
+  stage: test
+  timeout: 5m
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      changes: [gate.yml]
+  variables:
+    GIT_DEPTH: "0" # The base commit has to be there.
+  before_script:
+    # A failed setup must not end with 1, which stands for a finding here.
+    - python3 -m venv /tmp/gate || exit 2
+    - /tmp/gate/bin/pip install --no-input http-release-gate==1.1.0 || exit 2
+    - export PATH="/tmp/gate/bin:$PATH"
+  script:
+    - |
+      set -eu
+      # The target branch in a merged results pipeline, else the commit of it that the merge request starts from.
+      base="${CI_MERGE_REQUEST_TARGET_BRANCH_SHA:-$CI_MERGE_REQUEST_DIFF_BASE_SHA}"
+      test -n "$base" || exit 2
+      policies="$(mktemp -d)" || exit 2
+      git show "$base:gate.yml" > "$policies/base.yml"
+      git show "$CI_COMMIT_SHA:gate.yml" > "$policies/proposed.yml"
+      http-release-gate review gate "$policies/base.yml" "$policies/proposed.yml" --json > policy-review.json || status=$?
+      cat policy-review.json
+      exit "${status:-0}"
+  # 0: no relaxation found. 1: a finding, shown as a warning; without these two lines it blocks. Others: a failed job.
+  allow_failure:
+    exit_codes: [1]
+  artifacts:
+    when: always
+    paths: [policy-review.json]
+    expire_in: 30 days

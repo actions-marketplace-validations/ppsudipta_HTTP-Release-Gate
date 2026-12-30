@@ -9,7 +9,10 @@ release-check:
       set -eu
       python3 release-check.pyz --port 8001 --ready /health --work /api/products \
         --require-key products --samples 50 --min-pct 98 --max-p95-ms 350 \
-        --html "gate-$CI_JOB_ID.html" --format json > "gate-$CI_JOB_ID.json"
+        --html "gate-$CI_JOB_ID.html" --junit "gate-$CI_JOB_ID.xml" \
+        --format json > "gate-$CI_JOB_ID.json"
   artifacts:
     when: always
     paths: ['gate-*.html', 'gate-*.json']
+    reports:
+      junit: 'gate-*.xml'

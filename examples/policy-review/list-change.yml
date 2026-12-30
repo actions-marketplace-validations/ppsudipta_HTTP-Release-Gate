@@ -1,0 +1,6 @@
+port: 8001
+endpoints:
+  - route: /products
+    require-key: data.products
+    expect-type: array
+    max-items: 100

@@ -15,7 +15,9 @@ data = json.loads(Path('evidence/comparison.json').read_text())
 assert data["decision"] == "block" and data["reason"] == "drop"
 assert data["baseline"]["success_pct"] == 100 and data["success_pct"] == 95
 assert data["failures"] == [{"request": 9, "outcome": "http_503"}]
-assert len(json.loads(Path("evidence/grafana.json").read_text())["panels"]) == 5
+panels = json.loads(Path("evidence/grafana.json").read_text())["panels"]
+p95 = {'release_check_p95_seconds{instance="$target"}', 'release_check_max_p95_seconds{instance="$target"}'}
+assert any(p95 == {target["expr"] for target in panel["targets"]} for panel in panels), "no panel shows p95 and its limit"
 PY
 python3 evidence/release-check.pyz --demo drift --max-drop-pp 5 --max-p95-ms 1000 --format prometheus > "$RUNNER_TEMP/snapshot.prom"
 docker run -i --rm --network none --entrypoint /bin/promtool prom/prometheus:v3.17.0 check metrics < "$RUNNER_TEMP/snapshot.prom"

@@ -1,0 +1,11 @@
+port: 8001
+endpoints:
+  - name: checkout
+    route: /checkout
+    max-p95-ms: 300
+    max-p99-ms: 500
+  - name: search
+    route: /search
+    max-p95-ms: 300
+    require-key: items
+    min-items: 1

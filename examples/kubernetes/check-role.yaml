@@ -1,0 +1,42 @@
+# What examples/check_deployment.py needs, for the deployment "shop" in the namespace "demo" alone.
+# It cannot read Secrets or logs, run commands in a pod or change anything.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: http-release-gate
+  namespace: demo
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: http-release-gate
+  namespace: demo
+rules:
+  # kubectl rollout status: find this one deployment and wait for it.
+  - apiGroups: ["apps"]
+    resources: ["deployments"]
+    resourceNames: ["shop"]
+    verbs: ["get", "list", "watch"]
+  # kubectl port-forward: pick a running pod of the deployment.
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list"]
+  # Open the tunnel. RBAC cannot narrow this to the pods of one deployment.
+  - apiGroups: [""]
+    resources: ["pods/portforward"]
+    verbs: ["create"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: http-release-gate
+  namespace: demo
+subjects:
+  - kind: ServiceAccount
+    name: http-release-gate
+    namespace: demo
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: http-release-gate

@@ -54,7 +54,7 @@ python3 -m http_release_gate --config gate.yml --format prometheus
 release_check_endpoint_passed{instance="build-runner:9100"} == 0
 ```
 
-A position means another route once the policy is reordered. Add new endpoints at the end, and read a graph over time only as far back as the last change of the order. A table of the current values is always right for the current policy. Suites have no readiness probe, so `release_check_ready` and the other metrics of a single check are absent.
+A position means another route once the policy is reordered. Add new endpoints at the end, and read a graph over time only as far back as the last change of the order. A table of the current values is always right for the current policy. `release_check_ready` is there only for a policy with a [readiness section](usage.md#wait-for-startup-once): when it is 0, the ratio and the p95 of each endpoint are NaN. The other metrics of a single check are absent.
 
 ## Compatibility
 

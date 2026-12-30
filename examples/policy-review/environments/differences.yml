@@ -1,0 +1,7 @@
+version: 1
+differences:
+  - id: search
+    check: max-p95-ms
+    environment: development
+    value: 800
+    reason: The development database is small and has no cache

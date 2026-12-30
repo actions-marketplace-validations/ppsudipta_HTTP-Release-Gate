@@ -1,0 +1,6 @@
+{
+  "version": 1,
+  "check": "checkout-smoke",
+  "count": 20,
+  "sha256": "6ed3c119490988b4dbb25085cb7044b0361915431b93bb69c627b5383b7c094c"
+}

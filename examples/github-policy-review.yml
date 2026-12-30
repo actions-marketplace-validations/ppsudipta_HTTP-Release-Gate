@@ -1,0 +1,37 @@
+name: Review a policy change
+# Compares gate.yml of a pull request with the one of its base. No traffic, no secrets, no approval of a deployment.
+on:
+  pull_request:
+    paths: [gate.yml]
+permissions:
+  contents: read
+jobs:
+  policy-review:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0 # The base commit has to be there.
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: '3.12'
+      - name: Install a fixed release
+        run: python3 -m pip install --no-input http-release-gate==1.2.0 # The first one with --markdown.
+      - name: Review the change
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          PROPOSED: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -eu
+          # Both policies are read out of Git as data. Nothing of the pull request is executed.
+          git show "$BASE:gate.yml" > "$RUNNER_TEMP/base.yml" || exit 2
+          git show "$PROPOSED:gate.yml" > "$RUNNER_TEMP/proposed.yml" || exit 2
+          status=0
+          http-release-gate review gate "$RUNNER_TEMP/base.yml" "$RUNNER_TEMP/proposed.yml" --markdown > "$RUNNER_TEMP/summary.md" || status=$?
+          if [ "$status" -gt 1 ]; then
+            echo "### Policy review: not possible. Review this change by hand." > "$RUNNER_TEMP/summary.md"
+          fi
+          cat "$RUNNER_TEMP/summary.md" >> "$GITHUB_STEP_SUMMARY"
+          exit "$status" # 1 is a finding for a reviewer, 2 an invalid or unsupported policy.

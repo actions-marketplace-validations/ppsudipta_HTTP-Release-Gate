@@ -1,0 +1,133 @@
+{
+  "schema_version": 1,
+  "engine": "hrg",
+  "review": "REVIEW",
+  "authorizes_deployment": false,
+  "findings": [
+    {
+      "match": "MATCHED",
+      "base_position": 1,
+      "proposed_position": 2,
+      "name": "checkout",
+      "review": "REVIEW",
+      "weakened": [
+        {
+          "check": "max-p99-ms",
+          "result": "REMOVED",
+          "base": 400,
+          "proposed": null,
+          "cases": [
+            1
+          ]
+        }
+      ],
+      "recorded": null,
+      "synthetic": [
+        {
+          "kind": "sequence",
+          "runs": [
+            {
+              "latency_ms": 401,
+              "requests": 1
+            },
+            {
+              "latency_ms": 100,
+              "requests": 19
+            }
+          ],
+          "failed_ranges": [],
+          "change": "NEWLY_ACCEPTED",
+          "base": {
+            "groups": [],
+            "decision": "BLOCK",
+            "violated": [
+              "p(99)<=400 ms"
+            ],
+            "count": 20,
+            "failures": 0,
+            "p95_ms": 100,
+            "p99_ms": 401
+          },
+          "proposed": {
+            "groups": [],
+            "decision": "PASS",
+            "violated": [],
+            "count": 20,
+            "failures": 0,
+            "p95_ms": 100,
+            "p99_ms": 401
+          },
+          "restorations": [
+            "p(99)<=400 ms"
+          ]
+        },
+        {
+          "kind": "sequence",
+          "runs": [
+            {
+              "latency_ms": 201,
+              "requests": 2
+            },
+            {
+              "latency_ms": 100,
+              "requests": 18
+            }
+          ],
+          "failed_ranges": [],
+          "change": "NEWLY_BLOCKED",
+          "base": {
+            "groups": [],
+            "decision": "PASS",
+            "violated": [],
+            "count": 20,
+            "failures": 0,
+            "p95_ms": 201,
+            "p99_ms": 201
+          },
+          "proposed": {
+            "groups": [],
+            "decision": "BLOCK",
+            "violated": [
+              "p(95)<=200 ms"
+            ],
+            "count": 20,
+            "failures": 0,
+            "p95_ms": 201,
+            "p99_ms": 201
+          },
+          "restorations": []
+        }
+      ]
+    },
+    {
+      "match": "MATCHED",
+      "base_position": 2,
+      "proposed_position": 1,
+      "name": null,
+      "review": "NO_RELAXATION_FOUND",
+      "weakened": [],
+      "recorded": null,
+      "synthetic": []
+    },
+    {
+      "match": "REMOVED",
+      "base_position": 3,
+      "proposed_position": null,
+      "name": "search",
+      "review": "REVIEW",
+      "weakened": [],
+      "recorded": null,
+      "synthetic": []
+    },
+    {
+      "match": "ADDED",
+      "base_position": null,
+      "proposed_position": 3,
+      "name": null,
+      "review": null,
+      "weakened": [],
+      "recorded": null,
+      "synthetic": []
+    }
+  ]
+}

@@ -1,0 +1,693 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "HTTP Release Gate policy review v1",
+  "description": "Output of `http-release-gate review --format json-v1`. Every field is always present. Durations are in milliseconds.",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "engine",
+    "review",
+    "authorizes_deployment",
+    "findings"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "engine": {
+      "enum": [
+        "k6",
+        "hrg"
+      ],
+      "description": "How percentiles are computed: k6 interpolates, hrg (a native policy) takes the nearest rank."
+    },
+    "review": {
+      "$ref": "#/$defs/review"
+    },
+    "authorizes_deployment": {
+      "const": false,
+      "description": "A review compares two policies. It never authorizes a deployment."
+    },
+    "findings": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 40,
+      "items": {
+        "$ref": "#/$defs/finding"
+      },
+      "description": "One entry for each endpoint, and exactly one for a pair of k6 policies."
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "review": {
+      "enum": [
+        "REVIEW",
+        "NO_RELAXATION_FOUND"
+      ],
+      "description": "REVIEW: the proposed policy accepts a case that the base policy blocks, or no longer checks an endpoint. NO_RELAXATION_FOUND: the bounded search found no such case, which proves nothing."
+    },
+    "finding": {
+      "type": "object",
+      "required": [
+        "match",
+        "base_position",
+        "proposed_position",
+        "name",
+        "review",
+        "weakened",
+        "recorded",
+        "synthetic"
+      ],
+      "properties": {
+        "match": {
+          "enum": [
+            "MATCHED",
+            "REMOVED",
+            "ADDED"
+          ]
+        },
+        "base_position": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 20
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Place in the base policy, counted from 1. Null for an added endpoint."
+        },
+        "proposed_position": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 20
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Place in the proposed policy, counted from 1. Null for a removed endpoint."
+        },
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The endpoint's name in the policy, null without one. Its route is never given."
+        },
+        "review": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/review"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Null for an added endpoint: there is nothing to compare it with."
+        },
+        "weakened": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "maxItems": 11,
+          "items": {
+            "$ref": "#/$defs/weakened"
+          },
+          "description": "The checks of the base policy that the proposed one does not apply as strictly, each judged by itself. A check that another one still covers is listed too. Empty for a removed or added endpoint. Null for k6 policies, which are not compared this way."
+        },
+        "recorded": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/recorded"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The recorded run under both policies, also when they decide the same. Null when no run was supplied."
+        },
+        "synthetic": {
+          "type": "array",
+          "items": {
+            "oneOf": [
+              {
+                "$ref": "#/$defs/sequence"
+              },
+              {
+                "$ref": "#/$defs/response"
+              }
+            ]
+          },
+          "description": "Made-up cases that the two policies decide differently. Empty when the bounded search found none or the endpoint was not compared."
+        }
+      },
+      "additionalProperties": false,
+      "oneOf": [
+        {
+          "properties": {
+            "match": {
+              "const": "MATCHED"
+            },
+            "base_position": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 20
+            },
+            "proposed_position": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 20
+            },
+            "review": {
+              "$ref": "#/$defs/review"
+            }
+          }
+        },
+        {
+          "properties": {
+            "match": {
+              "const": "REMOVED"
+            },
+            "base_position": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 20
+            },
+            "proposed_position": {
+              "type": "null"
+            },
+            "review": {
+              "const": "REVIEW"
+            },
+            "weakened": {
+              "type": "array",
+              "maxItems": 0
+            },
+            "recorded": {
+              "type": "null"
+            },
+            "synthetic": {
+              "maxItems": 0
+            }
+          }
+        },
+        {
+          "properties": {
+            "match": {
+              "const": "ADDED"
+            },
+            "base_position": {
+              "type": "null"
+            },
+            "proposed_position": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 20
+            },
+            "review": {
+              "type": "null"
+            },
+            "weakened": {
+              "type": "array",
+              "maxItems": 0
+            },
+            "recorded": {
+              "type": "null"
+            },
+            "synthetic": {
+              "maxItems": 0
+            }
+          }
+        }
+      ]
+    },
+    "weakened": {
+      "type": "object",
+      "required": [
+        "check",
+        "result",
+        "base",
+        "proposed",
+        "cases"
+      ],
+      "properties": {
+        "check": {
+          "enum": [
+            "expect-status",
+            "error-budget",
+            "samples",
+            "max-p95-ms",
+            "max-p99-ms",
+            "expect-content-type",
+            "require-header",
+            "require-key",
+            "expect-type",
+            "min-items",
+            "max-items"
+          ],
+          "description": "The check of a live run. An error-budget is min-pct or max-error-pct."
+        },
+        "result": {
+          "enum": [
+            "LOOSER",
+            "REMOVED",
+            "NOT_COMPARABLE"
+          ],
+          "description": "LOOSER: a higher limit, a lower minimum, more statuses or `number` in place of `integer`. REMOVED: the proposed policy has no such check. NOT_COMPARABLE: neither side is stricter, or the value belongs to another require-key."
+        },
+        "base": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0
+            },
+            {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "integer",
+                "minimum": 100,
+                "maximum": 599
+              }
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What the base policy applies, defaults included: a limit, a percentage for an error-budget, or the statuses. Null for a key, a header, a content type or a type, whose value is never given."
+        },
+        "proposed": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0
+            },
+            {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "integer",
+                "minimum": 100,
+                "maximum": 599
+              }
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What the proposed policy applies. Null also when the check is absent."
+        },
+        "cases": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "description": "The cases of `synthetic`, counted from 1, that the base value of this check, put back alone, blocks again. Empty when the bounded search found none."
+        }
+      },
+      "additionalProperties": false
+    },
+    "case": {
+      "type": "object",
+      "required": [
+        "change",
+        "base",
+        "proposed",
+        "restorations"
+      ],
+      "properties": {
+        "change": {
+          "enum": [
+            "NEWLY_ACCEPTED",
+            "NEWLY_BLOCKED",
+            "SAME_DECISION"
+          ],
+          "description": "NEWLY_ACCEPTED: base BLOCK, proposed PASS. NEWLY_BLOCKED: the reverse."
+        },
+        "base": {
+          "$ref": "#/$defs/measured"
+        },
+        "proposed": {
+          "$ref": "#/$defs/measured"
+        },
+        "restorations": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^((group ([1-9]|10): )?(p\\((95|99)\\)<=?[0-9.e-]+ ms|rate<=?[0-9.e-]+|min-pct [0-9.]+)|samples [0-9]+|expect-status|expect-content-type|require-header|require-key|expect-type|min-items|max-items)$"
+          },
+          "description": "Settings of the base policy. Each one, put back alone, was tested and blocks this case again. Other cases may stay uncovered. Empty when no single one does, and for every other change than NEWLY_ACCEPTED."
+        }
+      }
+    },
+    "measured": {
+      "type": "object",
+      "required": [
+        "decision",
+        "violated",
+        "count",
+        "failures",
+        "p95_ms",
+        "p99_ms",
+        "groups"
+      ],
+      "properties": {
+        "decision": {
+          "enum": [
+            "PASS",
+            "BLOCK"
+          ]
+        },
+        "violated": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^(group ([1-9]|10): )?(p\\((95|99)\\)<=?[0-9.e-]+ ms|rate<=?[0-9.e-]+|min-pct [0-9.]+)$"
+          },
+          "description": "The limits that block. `rate` is a fraction of the requests, `min-pct` a percentage."
+        },
+        "count": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10000,
+          "description": "Requests that this policy takes into account."
+        },
+        "failures": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10000,
+          "description": "How many of them failed."
+        },
+        "p95_ms": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 3600000
+        },
+        "p99_ms": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 3600000
+        },
+        "groups": {
+          "type": "array",
+          "maxItems": 10,
+          "items": {
+            "type": "object",
+            "required": [
+              "count",
+              "failures",
+              "p95_ms",
+              "p99_ms"
+            ],
+            "properties": {
+              "count": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 10000
+              },
+              "failures": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 10000
+              },
+              "p95_ms": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 3600000
+              },
+              "p99_ms": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 3600000
+              }
+            },
+            "additionalProperties": false
+          },
+          "description": "The same measurements for each group of the k6 thresholds, in the order of the --group options. `group 1` in a limit is the first one. Empty without groups. A group's name is never given."
+        }
+      }
+    },
+    "decision": {
+      "$ref": "#/$defs/measured",
+      "unevaluatedProperties": false
+    },
+    "response_decision": {
+      "$ref": "#/$defs/measured",
+      "type": "object",
+      "required": [
+        "outcome"
+      ],
+      "properties": {
+        "outcome": {
+          "type": "string",
+          "pattern": "^(ok|http_[0-9]{3}|content_type_mismatch|missing_header|missing_key|invalid_json|type_mismatch|not_an_array|items_out_of_range)$",
+          "description": "What a live check calls this response."
+        }
+      },
+      "unevaluatedProperties": false
+    },
+    "recorded": {
+      "description": "Measured data from the supplied run.",
+      "$ref": "#/$defs/case",
+      "type": "object",
+      "required": [
+        "check",
+        "provenance",
+        "change",
+        "base",
+        "proposed"
+      ],
+      "properties": {
+        "check": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[A-Za-z0-9._-]{1,64}$",
+          "description": "The check that the manifest of the evidence names. Null without a manifest."
+        },
+        "provenance": {
+          "description": "Who signed the manifest. Null without a manifest. A signature approves nothing.",
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "object",
+              "required": [
+                "status"
+              ],
+              "properties": {
+                "status": {
+                  "const": "NOT_REQUESTED"
+                }
+              },
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "required": [
+                "status",
+                "repository",
+                "workflow",
+                "ref",
+                "repository_id",
+                "run",
+                "revision",
+                "not_checked"
+              ],
+              "properties": {
+                "status": {
+                  "const": "VERIFIED"
+                },
+                "repository": {
+                  "type": "string"
+                },
+                "workflow": {
+                  "type": "string"
+                },
+                "ref": {
+                  "type": "string"
+                },
+                "repository_id": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "run": {
+                  "type": "string",
+                  "pattern": "^[0-9]+$"
+                },
+                "revision": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{40}$"
+                },
+                "not_checked": {
+                  "type": "array",
+                  "items": {
+                    "enum": [
+                      "run",
+                      "revision"
+                    ]
+                  },
+                  "uniqueItems": true,
+                  "description": "What the signature says and no option compared."
+                }
+              },
+              "additionalProperties": false
+            }
+          ]
+        },
+        "change": {
+          "enum": [
+            "NEWLY_ACCEPTED",
+            "NEWLY_BLOCKED",
+            "SAME_DECISION"
+          ]
+        },
+        "base": {
+          "$ref": "#/$defs/decision"
+        },
+        "proposed": {
+          "$ref": "#/$defs/decision"
+        }
+      },
+      "unevaluatedProperties": false
+    },
+    "sequence": {
+      "description": "Made-up requests in order. A policy with a smaller count takes the first ones. With groups, the requests of group 1 come first and those of no group last.",
+      "$ref": "#/$defs/case",
+      "type": "object",
+      "required": [
+        "kind",
+        "runs",
+        "failed_ranges",
+        "change",
+        "base",
+        "proposed"
+      ],
+      "properties": {
+        "kind": {
+          "const": "sequence"
+        },
+        "runs": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": [
+              "latency_ms",
+              "requests"
+            ],
+            "properties": {
+              "latency_ms": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 3600000
+              },
+              "requests": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 10000
+              }
+            },
+            "additionalProperties": false
+          },
+          "description": "Neighbouring requests with the same latency."
+        },
+        "failed_ranges": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "first",
+              "last"
+            ],
+            "properties": {
+              "first": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 10000
+              },
+              "last": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 10000
+              }
+            },
+            "additionalProperties": false
+          },
+          "description": "Neighbouring requests that fail, by their place in the sequence, counted from 1. Empty when none does."
+        },
+        "change": {
+          "enum": [
+            "NEWLY_ACCEPTED",
+            "NEWLY_BLOCKED"
+          ]
+        },
+        "base": {
+          "$ref": "#/$defs/decision"
+        },
+        "proposed": {
+          "$ref": "#/$defs/decision"
+        }
+      },
+      "unevaluatedProperties": false
+    },
+    "response": {
+      "description": "One made-up response that every request gets, at 0 ms.",
+      "$ref": "#/$defs/case",
+      "type": "object",
+      "required": [
+        "kind",
+        "setting",
+        "status",
+        "change",
+        "base",
+        "proposed"
+      ],
+      "properties": {
+        "kind": {
+          "const": "response"
+        },
+        "setting": {
+          "enum": [
+            "expect-status",
+            "expect-content-type",
+            "require-header",
+            "require-key",
+            "expect-type",
+            "min-items",
+            "max-items"
+          ],
+          "description": "The response check that differs. Its value is never given."
+        },
+        "status": {
+          "type": "integer",
+          "minimum": 100,
+          "maximum": 599
+        },
+        "change": {
+          "enum": [
+            "NEWLY_ACCEPTED",
+            "NEWLY_BLOCKED"
+          ]
+        },
+        "base": {
+          "$ref": "#/$defs/response_decision"
+        },
+        "proposed": {
+          "$ref": "#/$defs/response_decision"
+        }
+      },
+      "unevaluatedProperties": false
+    }
+  }
+}

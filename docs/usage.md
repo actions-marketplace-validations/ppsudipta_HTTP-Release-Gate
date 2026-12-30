@@ -2,9 +2,11 @@
 
 Use the installed `http-release-gate` command, `python3 release-check.pyz` or `python3 -m http_release_gate` from the repository root. Existing `release-check` commands and the source launcher `python3 release_check.py` still work. Check [SHA256SUMS](https://github.com/ppsudipta/HTTP-Release-Gate/releases/download/v1.1.0/SHA256SUMS) alongside the downloads.
 
+The reference follows the source branch; use the [v1.1.0 reference](https://github.com/ppsudipta/HTTP-Release-Gate/blob/v1.1.0/docs/usage.md) for the tagged package and the [unreleased changelog](../CHANGELOG.md#unreleased) for changes not yet published.
+
 ## Review policies and evaluate k6 results
 
-Run `http-release-gate review demo` to see a policy change that both tightens and weakens a gate. Exit 1 is expected. Use `evaluate` for an offline release decision on one recorded run. See [supported inputs, controls and exit codes](policy-review.md).
+Run `http-release-gate review demo` to see a policy change that both tightens and weakens a gate. Exit 1 is expected. Use `evaluate` for an offline release decision on one recorded run. See [supported inputs, controls and exit codes](policy-review.md). Use `review history` to [replay a policy on earlier releases](policy-review.md#replay-a-policy-on-earlier-releases) and `review mutations` to [find limits that your runs do not test](policy-review.md#find-limits-that-your-runs-do-not-test). `review coverage` lists the [expected checks that a policy does not configure](policy-review.md#compare-a-policy-with-an-inventory), and `review environments` shows [where the policies of several environments differ](policy-review.md#compare-the-policies-of-several-environments). `audit` [records a saved review with the digests of its files](policy-review.md#keep-a-record-of-a-review). Guardrails and other governance/coverage features are [roadmap proposals](../ROADMAP.md#planned-feature-backlog), not available commands.
 
 ## Generate a policy
 
@@ -37,6 +39,35 @@ http-release-gate --validate-config catalog.yml
 
 Untagged and nonmatching operations are skipped. The importer still rejects protected and otherwise ineligible routes. An empty tag, no eligible matching routes or more than 20 eligible matches is an error; existing files remain unchanged. `--include-tag` requires `--from-openapi`.
 
+### Start from a Postman collection
+
+`--from-postman` reads a [local Collection v2.1 export](../examples/postman-collection.json) of up to 1 MiB. It sends nothing, runs no script and resolves no variable.
+
+```sh
+http-release-gate init --from-postman examples/postman-collection.json --port 18887 --output postman.yml
+http-release-gate --validate-config postman.yml
+```
+
+```text
+Included 2 GET routes. Skipped 2 requests (variable or unsupported path: 1, authentication: 1). Review before running.
+```
+
+Each GET request with a literal path becomes one endpoint that expects status 200. A path that occurs twice is taken once, and the limit is 20. Names, descriptions and saved responses stay out of the policy. These requests are skipped:
+
+| Reason | Skipped |
+| --- | --- |
+| `method` | Any method but GET. |
+| `authentication` | The nearest `auth` that is set, on the request, its folders from the inside out or the collection, is not `noauth`. |
+| `header` | A header other than `Accept`, `Accept-Encoding`, `Accept-Language`, `Cache-Control`, `Content-Type` or `User-Agent`, since it may carry a key. |
+| `script` | The request, one of its folders or the collection has a script. Empty script blocks do not count. |
+| `body`, `query data` | The request sends either. Disabled rows do not count. |
+| `variable or unsupported path` | The path has `{{id}}`, `:id` or characters that the OpenAPI importer refuses too. |
+| `incomplete request` | The URL or another field is missing or cannot be read. |
+
+The host is ignored, also when it is a variable. Check base paths by hand: if `{{baseUrl}}` stands for `http://localhost:8001/api`, `{{baseUrl}}/products` is imported as `/products`. `--from-postman` cannot be combined with `--from-openapi`, `--route`, `--ready` or `--require-key`.
+
+### Check a policy offline
+
 Validation uses the same parser as `--config`. It exits 0 for valid policies or 2 for invalid input and writes no reports. For a pre-commit check, run `http-release-gate --validate-config gate.yml` before starting the application. To automate this for a root-level `gate.yml`, see the [optional pre-commit example](../examples/pre-commit/).
 
 ## Requests
@@ -61,6 +92,8 @@ The CLI and [GitHub Action](../action.yml) target 127.0.0.1 only. For the inputs
 | `deadline-ms` | Off | CLI only, with `route` and GET, without `keep-alive`. End each attempt after 1–3600000 ms in total. See [Limit a slow response](#limit-a-slow-response). |
 | `keep-alive` | Off | Reuse one TCP/TLS connection across sequential work samples. |
 | `samples` | 20 GET/HEAD, 1 POST | Send 1–100 requests in total. |
+| `phase-timings` | Off | CLI only. Add the time of each phase of an attempt to JSON and text. See [See where the time goes](#see-where-the-time-goes). |
+| `warm-up` | 0 | CLI only, one GET check without a baseline. Send 0–20 requests before the samples and report them apart. See [Warm up before measuring](#warm-up-before-measuring). |
 | `concurrency` | 1 | Use 1–8 workers. Multiple workers need a single GET route. |
 | `min-pct` | 95 | Require 1–100 percent success, in whole numbers. |
 | `stop-when-impossible` | Off | Stop scheduling samples once `min-pct` is mathematically unreachable (for example the sixth failure at 95% of 100). In-flight attempts finish, unstarted samples are skipped rather than counted as failures, and the report shows requested/completed/skipped counts with partial statistics. Single check only; not with `max-p95-ms`, `max-p99-ms`, `max-error-pct` or a baseline. |
@@ -129,6 +162,61 @@ http-release-gate --port 8001 --route /products --timeout-ms 2000 --deadline-ms 
 ```
 
 An attempt that runs out of time closes its connection and is a failed `deadline_exceeded`. Its full duration counts in p95 and it is never retried. The socket timeout still applies: a silent service fails with `transport_error` after `timeout-ms` if that comes first. Each sample has a deadline of its own, with several workers too. Reports show the limit and no response data.
+
+## Warm up before measuring
+
+The first requests after a start often pay for cold caches, and in a small sample one of them decides p95. `--warm-up` sends some requests first and keeps them out of the measured statistics.
+
+```sh
+http-release-gate --port 8001 --route /products --warm-up 2 --samples 5 --max-p95-ms 300
+```
+
+Readiness runs first when `--ready` and `--work` are used. The warm-up requests follow one after another, also with several workers, each on a connection of its own and with the assertions, timeout and deadline of a sample. The route then gets at most `warm-up` plus `samples` requests, so 7 here and never more than 120.
+
+Reports show the warm-up apart, with its outcomes and the duration of its first request. JSON has all durations under `warm_up`. The success rate, the sample count, p95 and p99 count only the samples, and Prometheus exports only those.
+
+The first failed warm-up blocks with the reason `warm_up_failed`, and the samples are skipped. It is not retried, so a service that fails only its very first request is blocked too. [`compare`](#compare-saved-reports) refuses two saved reports with different warm-up counts.
+
+## See where the time goes
+
+A p95 above its limit does not say what was slow. `--phase-timings` divides each attempt into consecutive phases:
+
+```sh
+http-release-gate --port 8001 --route /products --require-key products --max-p95-ms 300 --phase-timings --format text
+```
+
+```text
+Readiness   skipped
+Requests    100% (20 ok)
+Error rate  0%
+p95         326.92 ms (limit 300 ms)
+Phases      p95 of each phase by itself, they do not add up to the p95 above
+  connect    0.313 ms (20/20)
+  send       0.587 ms (20/20)
+  first_byte 323.940 ms (20/20)
+  headers    0.296 ms (20/20)
+  body       2.188 ms (20/20)
+  validate   0.229 ms (20/20)
+Minimum     95%
+Decision    BLOCK
+Reason      Work requests exceeded the p95 budget at 326.92 ms (limit 300 ms).
+```
+
+| Phase | Ends when |
+| --- | --- |
+| `connect` | The TCP connection is open. |
+| `tls` | The TLS handshake and the certificate check are done. |
+| `send` | The request is written. |
+| `first_byte` | The first byte of the response has arrived. |
+| `headers` | The last response header is read. |
+| `body` | The last byte of the body is read. |
+| `validate` | The JSON is parsed and the assertions on it are done, passed or not. |
+
+Every phase starts where the one before it ended, so no time is counted twice. Creating and closing the connection and checking the status and headers belong to no phase: the phases of one request add up to slightly less than its duration.
+
+JSON has the field `phases`. Each phase gives the number of attempts that completed it (`observed`), its nearest-rank `p50_ms` and `p95_ms` over those, and `values_ms`, one value per attempt in the order of `durations_ms`. All values are milliseconds from a monotonic clock. A phase that did not complete is `null`: `tls` without `--https`, `connect` and `tls` on a connection that `--keep-alive` reuses, `body` after an unexpected status, and every phase after a failure.
+
+Never add the p95 of the phases: each one can come from another request. To explain one slow request, read its position in every `values_ms`. Readiness and warm-up requests are not included. With `--baseline-port` the text shows both builds and JSON has the baseline's phases under `baseline`. YAML policies, `json-v1`, HTML, Markdown and Prometheus do not have the phases.
 
 ## Exit codes and reports
 
@@ -290,6 +378,25 @@ docker run --rm --network container:my-test-app http-release-gate:local --port 8
 
 Use the running application container’s name and internal port. The checker shares its network namespace. Starting the image without a target exits 2.
 
+### Check the image's SBOM
+
+The [publishing workflow](../.github/workflows/docker-hub.yml) lists what the image holds in an SPDX 2.3 JSON file. It keeps the file and the exact image as the artifact `image-sbom` of its run. Image 1.1.0 was first published before this step existed.
+
+Download the artifact of a run and check both files from a checkout, without a network or credentials:
+
+```sh
+gh run download RUN_ID --repo ppsudipta/HTTP-Release-Gate --name image-sbom --dir image
+python3 tools/verify_sbom.py image/image.tar image/image.spdx.json --revision "$(git rev-parse 'v1.1.0^{commit}')"
+```
+
+It prints the digest of the image. Exit 1 means that the SBOM describes another digest, or that the image is labelled with another commit. Exit 2 means that a file could not be used. The digest covers the image's `org.opencontainers.image.revision` label, so it ties the SBOM to the commit too. Compare it with the digest that the registry serves:
+
+```sh
+docker buildx imagetools inspect ppsudipta/http-release-gate:1.1.0
+```
+
+The list comes from [Syft](https://github.com/anchore/syft) 1.58.0. The workflow downloads that release from GitHub and checks it against the SHA-256 from the release's signed checksum file. The SBOM itself is not signed: it is as trustworthy as the run you download it from.
+
 ## Check multiple endpoints
 
 Use a single YAML file for up to 20 GET routes on one loopback port. The [sample policy](../examples/gate.yml) checks products and the API version. From a checkout, start `python3 tools/ci_service.py` in one terminal. Run these commands in a second terminal.
@@ -318,7 +425,27 @@ endpoints:
 
 Every route is checked in order, even after a block. Each must meet its own thresholds. The output uses endpoint numbers in file order to avoid disclosing URLs or expected values. A failed policy exits 1. Invalid configuration exits 2 before sending traffic. Files must fit in 64 KiB. Duplicate keys, anchors, aliases, explicit tags and unknown options are rejected.
 
-The top-level port and endpoints are required. Each endpoint needs a route. Optional `expect-content-type`, `require-header`, `name` (non-sensitive label for reports), `expect-status` (integer or list of status codes), `max-p99-ms` (1 to 3600000 ms), and `max-error-pct` (0 to 99.99%, up to two decimal places; cannot be combined with `min-pct` on the same endpoint) are supported per endpoint. Defaults are 20 samples and 95% minimum success. Endpoint timeout overrides the file timeout. The optional p95 budget ranges from 1 to 3600000 ms. Nearest-rank p99 selects index `(99 * N - 1) // 100`, so for fewer than 100 samples it equals the slowest attempt. Suite mode supports `--https`, `--ca-file`, `--keep-alive`, `--html`, text, JSON, Markdown and JUnit. Use single-check mode for authenticated calls, POST, comparisons, readiness, and Prometheus.
+The top-level port and endpoints are required, and [readiness](#wait-for-startup-once) is optional. Each endpoint needs a route. Optional `expect-content-type`, `require-header`, `name` (non-sensitive label for reports), `expect-status` (integer or list of status codes), `max-p99-ms` (1 to 3600000 ms), and `max-error-pct` (0 to 99.99%, up to two decimal places; cannot be combined with `min-pct` on the same endpoint) are supported per endpoint. Defaults are 20 samples and 95% minimum success. Endpoint timeout overrides the file timeout. The optional p95 budget ranges from 1 to 3600000 ms. Nearest-rank p99 selects index `(99 * N - 1) // 100`, so for fewer than 100 samples it equals the slowest attempt. Suite mode supports `--https`, `--ca-file`, `--keep-alive`, `--html`, text, JSON, Markdown and JUnit. Use single-check mode for authenticated calls, POST and comparisons.
+
+### Wait for startup once
+
+A service that was just started may need a few seconds. Add `readiness` to wait for it before the first measured request:
+
+```yaml
+port: 8001
+readiness:
+  route: /ready
+  retries: 4
+  delay-ms: 250
+endpoints:
+  - route: /products
+```
+
+The gate sends a GET without credentials until `/ready` answers HTTP 200, here at most five times with 250 ms between two attempts. `retries` is 0 to 30 (default 0) and `delay-ms` 50 to 5000 (default 250). `timeout-ms` of the policy and the TLS options apply to it as well.
+
+If no attempt succeeds, the suite is blocked and no endpoint is requested. Reports say `Readiness failed after 5 attempts (http_503). No endpoint was measured.` Each endpoint keeps the decision `block`, with 0 samples and no rate or latency. JUnit has a failed test case `readiness` and marks the endpoints as skipped. With `--report-only` the exit code is 0, as for any block.
+
+Readiness answers whether the service has started. It is never timed and has no part in any endpoint's count, success rate or latency. To hold a health route to limits after startup, list it under `endpoints`; the same route can be in both places.
 
 ### Editor completion and validation
 

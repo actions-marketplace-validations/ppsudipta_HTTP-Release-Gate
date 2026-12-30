@@ -1,0 +1,3 @@
+port: 8001
+endpoints:
+  - route: /health

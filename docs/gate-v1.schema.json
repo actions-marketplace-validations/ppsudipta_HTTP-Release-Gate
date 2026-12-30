@@ -22,6 +22,35 @@
       "maximum": 60000,
       "default": 2000
     },
+    "readiness": {
+      "description": "One check before the first measured request. If it never succeeds, the suite is blocked and no endpoint is measured.",
+      "type": "object",
+      "required": [
+        "route"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "route": {
+          "description": "Path of the readiness GET, such as /ready. It has to answer HTTP 200.",
+          "type": "string",
+          "pattern": "^/(?!/)(?:[!\"$&-\\[\\]-~]|%[0-9A-Fa-f]{2})*$"
+        },
+        "retries": {
+          "description": "Further attempts after a failed one.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 30,
+          "default": 0
+        },
+        "delay-ms": {
+          "description": "Milliseconds between two attempts.",
+          "type": "integer",
+          "minimum": 50,
+          "maximum": 5000,
+          "default": 250
+        }
+      }
+    },
     "endpoints": {
       "description": "GET routes to check, 1 to 20.",
       "type": "array",

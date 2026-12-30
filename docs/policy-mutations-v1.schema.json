@@ -1,0 +1,298 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "HTTP Release Gate policy mutations v1",
+  "description": "Output of `http-release-gate review mutations --format json-v1`. Every field is always present and describes recorded runs only. Durations are in milliseconds.",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "engine",
+    "review",
+    "authorizes_deployment",
+    "check",
+    "totals",
+    "mutations",
+    "runs"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "engine": {
+      "const": "k6",
+      "description": "How percentiles are computed: k6 interpolates."
+    },
+    "review": {
+      "enum": [
+        "ALL_DETECTED",
+        "GAPS_FOUND",
+        "INCOMPLETE"
+      ],
+      "description": "INCOMPLETE: at least one run is invalid, whatever the others show (exit 2). GAPS_FOUND: at least one supported mutation changes no decision (exit 1). ALL_DETECTED: each supported one changes at least one (exit 0), which says nothing about whether the limits are right."
+    },
+    "authorizes_deployment": {
+      "const": false,
+      "description": "Mutations test the evidence. They never authorize a deployment."
+    },
+    "check": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9._-]{1,64}$",
+      "description": "The check that every manifest of the history names."
+    },
+    "totals": {
+      "type": "object",
+      "required": [
+        "detected",
+        "undetected",
+        "unsupported"
+      ],
+      "properties": {
+        "detected": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 6
+        },
+        "undetected": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 6
+        },
+        "unsupported": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 6
+        }
+      },
+      "additionalProperties": false,
+      "description": "The number of mutations with each `result`. The supported ones are `detected` plus `undetected`."
+    },
+    "mutations": {
+      "type": "array",
+      "minItems": 2,
+      "maxItems": 6,
+      "items": {
+        "$ref": "#/$defs/mutation"
+      },
+      "description": "Each limit removed, then doubled, in the order of the policy. Each mutation changes the original policy in this one place."
+    },
+    "runs": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 50,
+      "items": {
+        "$ref": "#/$defs/run"
+      },
+      "description": "One entry for each run, in the order of the history."
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "mutation": {
+      "type": "object",
+      "required": [
+        "limit",
+        "mutation",
+        "mutated_limit",
+        "result",
+        "detecting_runs",
+        "exceeded_runs"
+      ],
+      "properties": {
+        "limit": {
+          "type": "string",
+          "pattern": "^(p\\((95|99)\\)<=?[0-9.e-]+ ms|rate<=?[0-9.e-]+)$",
+          "description": "The limit of the original policy. `rate` is a fraction of the requests."
+        },
+        "mutation": {
+          "enum": [
+            "remove",
+            "double"
+          ],
+          "description": "A doubled limit is at most 1 for `rate` and 3600000 ms for a duration."
+        },
+        "mutated_limit": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^(p\\((95|99)\\)<=?[0-9.e-]+ ms|rate<=?[0-9.e-]+)$",
+          "description": "The doubled limit. Null for a removed one, and where there is no looser one."
+        },
+        "result": {
+          "enum": [
+            "DETECTED",
+            "UNDETECTED",
+            "UNSUPPORTED"
+          ],
+          "description": "DETECTED: the decision changes from BLOCK to PASS on at least one run. UNDETECTED: it changes on none that could be read. UNSUPPORTED: there is no looser limit, such as twice 0."
+        },
+        "detecting_runs": {
+          "type": "array",
+          "maxItems": 50,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9._-]{1,64}$"
+          },
+          "description": "The releases whose decision changes."
+        },
+        "exceeded_runs": {
+          "type": "array",
+          "maxItems": 50,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9._-]{1,64}$"
+          },
+          "description": "The releases that exceed the original limit. One that is not in `detecting_runs` stays blocked, by another limit or by the doubled one."
+        }
+      },
+      "additionalProperties": false,
+      "oneOf": [
+        {
+          "properties": {
+            "result": {
+              "const": "DETECTED"
+            },
+            "detecting_runs": {
+              "minItems": 1
+            }
+          }
+        },
+        {
+          "properties": {
+            "result": {
+              "const": "UNDETECTED"
+            },
+            "detecting_runs": {
+              "maxItems": 0
+            }
+          }
+        },
+        {
+          "properties": {
+            "result": {
+              "const": "UNSUPPORTED"
+            },
+            "mutation": {
+              "const": "double"
+            },
+            "mutated_limit": {
+              "type": "null"
+            },
+            "detecting_runs": {
+              "maxItems": 0
+            }
+          }
+        }
+      ]
+    },
+    "run": {
+      "type": "object",
+      "required": [
+        "release",
+        "original",
+        "problem"
+      ],
+      "properties": {
+        "release": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._-]{1,64}$",
+          "description": "The name of the release in the history."
+        },
+        "original": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/decision"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The original policy on this run. Null for an invalid run."
+        },
+        "problem": {
+          "enum": [
+            "missing_evidence",
+            "hash_mismatch",
+            "invalid_evidence",
+            null
+          ],
+          "description": "Why the run is invalid: there is no readable file, its bytes are not those of the manifest, or they are no complete supported run. Null for a run that was used."
+        }
+      },
+      "additionalProperties": false,
+      "oneOf": [
+        {
+          "properties": {
+            "original": {
+              "$ref": "#/$defs/decision"
+            },
+            "problem": {
+              "type": "null"
+            }
+          }
+        },
+        {
+          "properties": {
+            "original": {
+              "type": "null"
+            },
+            "problem": {
+              "type": "string"
+            }
+          }
+        }
+      ]
+    },
+    "decision": {
+      "type": "object",
+      "required": [
+        "decision",
+        "violated",
+        "count",
+        "failures",
+        "p95_ms",
+        "p99_ms"
+      ],
+      "properties": {
+        "decision": {
+          "enum": [
+            "PASS",
+            "BLOCK"
+          ]
+        },
+        "violated": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^(p\\((95|99)\\)<=?[0-9.e-]+ ms|rate<=?[0-9.e-]+)$"
+          },
+          "description": "The limits that block."
+        },
+        "count": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10000,
+          "description": "Requests of the run."
+        },
+        "failures": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10000,
+          "description": "How many of them failed."
+        },
+        "p95_ms": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 3600000
+        },
+        "p99_ms": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 3600000
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

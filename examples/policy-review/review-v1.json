@@ -1,0 +1,120 @@
+{
+  "schema_version": 1,
+  "engine": "k6",
+  "review": "REVIEW",
+  "authorizes_deployment": false,
+  "findings": [
+    {
+      "match": "MATCHED",
+      "base_position": 1,
+      "proposed_position": 1,
+      "name": null,
+      "review": "REVIEW",
+      "weakened": null,
+      "recorded": {
+        "check": null,
+        "provenance": null,
+        "change": "NEWLY_ACCEPTED",
+        "base": {
+          "groups": [],
+          "decision": "BLOCK",
+          "violated": [
+            "p(99)<=400 ms"
+          ],
+          "count": 20,
+          "failures": 0,
+          "p95_ms": 151.80503740000057,
+          "p99_ms": 751.048749079999
+        },
+        "proposed": {
+          "groups": [],
+          "decision": "PASS",
+          "violated": [],
+          "count": 20,
+          "failures": 0,
+          "p95_ms": 151.80503740000057,
+          "p99_ms": 751.048749079999
+        },
+        "restorations": [
+          "p(99)<=400 ms"
+        ]
+      },
+      "synthetic": [
+        {
+          "kind": "sequence",
+          "runs": [
+            {
+              "latency_ms": 471,
+              "requests": 1
+            },
+            {
+              "latency_ms": 100,
+              "requests": 19
+            }
+          ],
+          "failed_ranges": [],
+          "change": "NEWLY_ACCEPTED",
+          "base": {
+            "groups": [],
+            "decision": "BLOCK",
+            "violated": [
+              "p(99)<=400 ms"
+            ],
+            "count": 20,
+            "failures": 0,
+            "p95_ms": 118.55000000000027,
+            "p99_ms": 400.50999999999954
+          },
+          "proposed": {
+            "groups": [],
+            "decision": "PASS",
+            "violated": [],
+            "count": 20,
+            "failures": 0,
+            "p95_ms": 118.55000000000027,
+            "p99_ms": 400.50999999999954
+          },
+          "restorations": [
+            "p(99)<=400 ms"
+          ]
+        },
+        {
+          "kind": "sequence",
+          "runs": [
+            {
+              "latency_ms": 201,
+              "requests": 2
+            },
+            {
+              "latency_ms": 100,
+              "requests": 18
+            }
+          ],
+          "failed_ranges": [],
+          "change": "NEWLY_BLOCKED",
+          "base": {
+            "groups": [],
+            "decision": "PASS",
+            "violated": [],
+            "count": 20,
+            "failures": 0,
+            "p95_ms": 201.0,
+            "p99_ms": 201.0
+          },
+          "proposed": {
+            "groups": [],
+            "decision": "BLOCK",
+            "violated": [
+              "p(95)<=200 ms"
+            ],
+            "count": 20,
+            "failures": 0,
+            "p95_ms": 201.0,
+            "p99_ms": 201.0
+          },
+          "restorations": []
+        }
+      ]
+    }
+  ]
+}

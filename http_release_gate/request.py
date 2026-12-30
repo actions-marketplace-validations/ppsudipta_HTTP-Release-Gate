@@ -29,6 +29,7 @@ class Request:
     required_header: str | None = None
     expected_type: str | None = None
     pointer: tuple[str, ...] | None = field(default=None, repr=False)
+    phase_timings: bool = False
 
 
 _TOKEN = r"[A-Za-z0-9!#$%&'*+.^_`|~-]+"

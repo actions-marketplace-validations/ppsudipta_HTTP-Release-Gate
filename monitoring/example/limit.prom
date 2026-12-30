@@ -1,0 +1,27 @@
+# HELP release_check_passed One if the last release check passed.
+# TYPE release_check_passed gauge
+release_check_passed 0
+# HELP release_check_ready One for HTTP 200, zero for failure, NaN when skipped.
+# TYPE release_check_ready gauge
+release_check_ready 1
+# HELP release_check_requests Work requests in the last check.
+# TYPE release_check_requests gauge
+release_check_requests 20
+# HELP release_check_failures Failed work requests in the last check.
+# TYPE release_check_failures gauge
+release_check_failures 0
+# HELP release_check_success_ratio Fraction of work requests that passed.
+# TYPE release_check_success_ratio gauge
+release_check_success_ratio 1.0
+# HELP release_check_minimum_ratio Minimum required success fraction.
+# TYPE release_check_minimum_ratio gauge
+release_check_minimum_ratio 0.95
+# HELP release_check_p95_seconds Nearest-rank p95 of work probe durations in seconds.
+# TYPE release_check_p95_seconds gauge
+release_check_p95_seconds 0.412
+# HELP release_check_timestamp_seconds Unix time when the latest check finished.
+# TYPE release_check_timestamp_seconds gauge
+release_check_timestamp_seconds 1798588800
+# HELP release_check_max_p95_seconds Maximum allowed p95 in seconds.
+# TYPE release_check_max_p95_seconds gauge
+release_check_max_p95_seconds 0.35

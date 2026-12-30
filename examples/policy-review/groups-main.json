@@ -1,0 +1,6 @@
+{
+  "thresholds": {
+    "http_req_duration{name:checkout}": ["p(95)<=250"],
+    "http_req_failed": ["rate<0.05"]
+  }
+}

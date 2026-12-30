@@ -1,0 +1,50 @@
+# Two synthetic snapshots in a local Grafana. See ../README.md. Needs Docker Compose 2.23.1 or newer.
+services:
+  snapshots:
+    image: python:3.15-slim
+    volumes:
+      - .:/snapshots:ro
+    command: ["python", "-m", "http.server", "--directory", "/snapshots", "8000"]
+  prometheus:
+    image: prom/prometheus:v3.17.0
+    configs:
+      - source: prometheus
+        target: /etc/prometheus/prometheus.yml
+  grafana:
+    image: grafana/grafana:13.4.1
+    ports:
+      - "127.0.0.1:3000:3000"
+    environment:
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+    volumes:
+      - ../grafana.json:/dashboards/grafana.json:ro
+    configs:
+      - source: datasource
+        target: /etc/grafana/provisioning/datasources/prometheus.yml
+      - source: dashboards
+        target: /etc/grafana/provisioning/dashboards/files.yml
+
+configs:
+  prometheus:
+    content: |
+      global:
+        scrape_interval: 5s
+      scrape_configs:
+        - job_name: limit
+          metrics_path: /limit.prom
+          fallback_scrape_protocol: PrometheusText0.0.4
+          static_configs: [{targets: ["snapshots:8000"], labels: {instance: limit}}]
+        - job_name: no-limit
+          metrics_path: /no-limit.prom
+          fallback_scrape_protocol: PrometheusText0.0.4
+          static_configs: [{targets: ["snapshots:8000"], labels: {instance: no-limit}}]
+  datasource:
+    content: |
+      apiVersion: 1
+      datasources:
+        - {name: Prometheus, type: prometheus, url: "http://prometheus:9090", isDefault: true}
+  dashboards:
+    content: |
+      apiVersion: 1
+      providers:
+        - {name: files, options: {path: /dashboards}}

@@ -1,0 +1,48 @@
+name: Replay a k6 policy change
+# Applies the old and the new k6 thresholds to recorded runs of earlier releases. No traffic, no secrets, no approval of
+# a deployment.
+on:
+  pull_request:
+    paths: [policy/k6.json]
+permissions:
+  contents: read
+  actions: read # To download the recorded runs.
+jobs:
+  policy-history:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0 # The base commit has to be there.
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: '3.12'
+      # RELEASE.ndjson for each run of policy/history.json, uploaded by a trusted workflow. The repository variable says
+      # by which run of it.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: k6-history
+          path: ${{ runner.temp }}/k6-history
+          run-id: ${{ vars.K6_HISTORY_RUN }}
+          github-token: ${{ github.token }}
+      - name: Install a fixed release
+        run: python3 -m pip install --no-input http-release-gate==1.2.0 # The first one with `review history`.
+      - name: Replay the history
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          PROPOSED: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -eu
+          # The history is read from the base commit: a pull request must not choose the runs or their hashes.
+          git show "$BASE:policy/history.json" > "$RUNNER_TEMP/history.json" || exit 2
+          git show "$BASE:policy/k6.json" > "$RUNNER_TEMP/base.json" || exit 2
+          git show "$PROPOSED:policy/k6.json" > "$RUNNER_TEMP/proposed.json" || exit 2
+          status=0
+          http-release-gate review history "$RUNNER_TEMP/base.json" "$RUNNER_TEMP/proposed.json" --manifest "$RUNNER_TEMP/history.json" --check checkout-smoke --evidence "$RUNNER_TEMP/k6-history" --markdown > "$RUNNER_TEMP/summary.md" || status=$?
+          if [ ! -s "$RUNNER_TEMP/summary.md" ]; then
+            echo "### Policy replay: not possible. Review this change by hand." > "$RUNNER_TEMP/summary.md"
+          fi
+          cat "$RUNNER_TEMP/summary.md" >> "$GITHUB_STEP_SUMMARY"
+          exit "$status" # 1 is a finding for a reviewer, 2 a run or an input that could not be compared.

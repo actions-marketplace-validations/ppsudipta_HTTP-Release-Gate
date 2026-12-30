@@ -1,0 +1,161 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "HTTP Release Gate policy coverage v1",
+  "description": "Output of `http-release-gate review coverage --format json-v1`: what a native policy configures of an inventory. Every field is always present. Nothing was measured.",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "review",
+    "authorizes_deployment",
+    "totals",
+    "endpoints",
+    "extra"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "review": {
+      "enum": [
+        "COVERED",
+        "GAPS_FOUND"
+      ],
+      "description": "COVERED: the policy has every requirement of the inventory (exit 0). GAPS_FOUND: at least one is missing, ambiguous or unsupported (exit 1)."
+    },
+    "authorizes_deployment": {
+      "const": false,
+      "description": "A configured check is no measurement. This report never authorizes a deployment."
+    },
+    "totals": {
+      "type": "object",
+      "required": [
+        "required",
+        "covered",
+        "missing",
+        "unsupported"
+      ],
+      "properties": {
+        "required": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2000,
+          "description": "All requirements of the inventory: the sum of the other three."
+        },
+        "covered": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2000
+        },
+        "missing": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2000
+        },
+        "unsupported": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2000
+        }
+      },
+      "additionalProperties": false,
+      "description": "Numbers of requirements, not of endpoints."
+    },
+    "endpoints": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 100,
+      "items": {
+        "$ref": "#/$defs/endpoint"
+      },
+      "description": "One entry for each one of the inventory, in its order."
+    },
+    "extra": {
+      "type": "object",
+      "required": [
+        "named",
+        "unnamed"
+      ],
+      "properties": {
+        "named": {
+          "type": "array",
+          "maxItems": 20,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "description": "Names in the policy that the inventory does not have, sorted."
+        },
+        "unnamed": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 20,
+          "description": "Endpoints of the policy without a name."
+        }
+      },
+      "additionalProperties": false,
+      "description": "Endpoints of the policy that match no entry. They do not change the result."
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "endpoint": {
+      "type": "object",
+      "required": [
+        "id",
+        "status",
+        "requirements"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._-]{1,64}$",
+          "description": "The entry of the inventory, which is the name of an endpoint of the policy."
+        },
+        "status": {
+          "enum": [
+            "COVERED",
+            "PARTIAL",
+            "MISSING",
+            "AMBIGUOUS"
+          ],
+          "description": "COVERED: every requirement is. PARTIAL: the policy has the endpoint, but not all of them. MISSING: no endpoint has this name. AMBIGUOUS: several have it, so nothing counts as covered."
+        },
+        "requirements": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 20,
+          "items": {
+            "$ref": "#/$defs/requirement"
+          },
+          "description": "In the order of the inventory."
+        }
+      },
+      "additionalProperties": false
+    },
+    "requirement": {
+      "type": "object",
+      "required": [
+        "name",
+        "result"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._-]{1,64}$",
+          "description": "The name of a setting, or `error-budget` for `min-pct` or `max-error-pct`. Its value is never given."
+        },
+        "result": {
+          "enum": [
+            "COVERED",
+            "MISSING",
+            "UNSUPPORTED"
+          ],
+          "description": "COVERED: the policy writes the setting down. MISSING: it does not, even where a live check has a default. UNSUPPORTED: there is no such setting."
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

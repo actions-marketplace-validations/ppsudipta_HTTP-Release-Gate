@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "runs": [
+    {"release": "2026-12-01", "manifest": {"version": 1, "check": "checkout-smoke", "count": 20, "sha256": "d4d7733f563269d4a5f1c89c040afa2b272a9f14337f201d07738f09b47870e8"}},
+    {"release": "2026-12-08", "manifest": {"version": 1, "check": "checkout-smoke", "count": 20, "sha256": "74c7847d5972e3d8a0d17e697eed486e6b74df74c753f56e1c3cf5d52a60dacc"}},
+    {"release": "2026-12-15", "manifest": {"version": 1, "check": "checkout-smoke", "count": 20, "sha256": "682c9d1b72709c835d409f93e8ddb282effa6748b1df6041b396c31f90f85954"}}
+  ]
+}

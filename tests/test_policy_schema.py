@@ -10,7 +10,7 @@ from pathlib import Path
 from jsonschema import Draft202012Validator
 
 from http_release_gate.setup_policy import generate
-from http_release_gate.suite import _FIELDS, Endpoint, parse_policy, read_yaml
+from http_release_gate.suite import _FIELDS, Endpoint, parse_policy, parse_readiness, read_yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 SCHEMA = json.loads((ROOT / "docs/gate-v1.schema.json").read_text(encoding="utf-8"))
@@ -95,6 +95,22 @@ class PolicySchemaTests(unittest.TestCase):
         for value in ({}, [], None, {"port": 8001}, {"endpoints": [{"route": "/a"}]}, policy({}, extra=1),
                       {"port": 8001, "endpoints": {"route": "/a"}}, {"port": 8001, "endpoints": ["/a"]}):
             self.both(value, False)
+
+    def test_the_readiness_section(self):
+        for value in VALUES:
+            for field, limits in (("retries", (0, 30)), ("delay-ms", (50, 5000))):
+                expected = type(value) is int and limits[0] <= value <= limits[1]
+                if value != 100.0 or type(value) is int:  # 100.0 is a JSON integer
+                    self.both(policy({}, readiness={"route": "/ready", field: value}), expected)
+            self.both(policy({}, readiness=value), False)
+            self.both(policy({}, readiness={"route": value}), value in ("/", "/a?b=c&d=[1]", "/a%2Fb"))
+        for field, edges in (("retries", (30, 31)), ("delay-ms", (50, 49)), ("delay-ms", (5000, 5001))):
+            for value, expected in zip(edges, (True, False)):
+                self.both(policy({}, readiness={"route": "/ready", field: value}), expected)
+        self.both(policy({}, readiness={"route": "/ready", "retry": 1}), False)
+        section = SCHEMA["properties"]["readiness"]["properties"]
+        ready = parse_readiness(policy({}, readiness={"route": "/ready"}))
+        self.assertEqual((ready.retries, ready.delay_ms), (section["retries"]["default"], section["delay-ms"]["default"]))
 
     def test_a_typo_an_invalid_status_and_a_missing_route_are_rejected(self):
         for row in ({"route": "/a", "max-p59-ms": 250}, {"route": "/a", "expect-status": 700}, {"samples": 5}):

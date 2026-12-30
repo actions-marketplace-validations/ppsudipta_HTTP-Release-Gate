@@ -1,0 +1,11 @@
+port: 8001
+endpoints:
+  - name: checkout
+    route: /checkout
+    max-p95-ms: 250
+    max-p99-ms: 400
+  - route: /health
+    require-key: status
+  - name: search
+    route: /search
+    min-pct: 99

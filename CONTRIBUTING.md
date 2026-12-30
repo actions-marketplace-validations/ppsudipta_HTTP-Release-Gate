@@ -1,6 +1,6 @@
 # Contributing
 
-HTTP Release Gate is a lightweight, predictable release validation tool that runs locally with Python 3.10+ and no required cloud accounts. YAML configuration uses PyYAML. Read the [Road to v2.0](ROADMAP.md) for engineering priorities and the [performance engineering approach](docs/performance.md) for benchmark contributions.
+HTTP Release Gate is a lightweight, predictable release-policy review and CI validation tool that runs locally with Python 3.10+ and no required cloud accounts. YAML configuration uses PyYAML. Read the [Road to v2.0](ROADMAP.md) for engineering priorities and the [performance engineering approach](docs/performance.md) for benchmark contributions.
 
 1. Check open issues and pull requests. For a large change, discuss the use case before coding.
 2. Fork the repository and create a short branch based on main.
@@ -18,6 +18,10 @@ python3 -m http_release_gate --demo healthy --format json
 Also run `python3 -m http_release_gate --demo regression --format json` separately. Expect exit 1 and three HTTP 503s. The Kubernetes wrapper tests use a fake kubectl on POSIX platforms. No cluster is needed.
 
 Use synthetic data and loopback servers. Never include credentials, real customer data, internal hostnames or production logs. Keep the lab's expected-rollback exit behaviour separate from the CI gate. Document CLI changes in [the reference](docs/usage.md).
+
+For [planned policy-intelligence features](ROADMAP.md#planned-feature-backlog), agree on supported inputs, evidence trust and exit semantics before a large implementation. Include a reproducible finding, unchanged/stricter control, invalid cases, deterministic output, resource bounds and regression tests. Separate recorded evidence from synthetic cases, structural coverage from measured coverage, and review outputs from deployment approval. Do not weaken security checks merely to pass CI.
+
+You can also [share a sanitized local or real-world screenshot and reproducible result](https://github.com/ppsudipta/HTTP-Release-Gate/issues/166) with explicit permission to publish and optional attribution.
 
 A useful first contribution is a focused test for an uncovered HTTP edge case. Check the [issue list](https://github.com/ppsudipta/HTTP-Release-Gate/issues) for suggestions.
 

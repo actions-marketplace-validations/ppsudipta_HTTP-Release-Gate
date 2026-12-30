@@ -1,0 +1,38 @@
+name: Windows smoke checks
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  portable-cli:
+    runs-on: windows-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: '3.12'
+      - run: python tools/build_zipapp.py
+      - name: Check the exit code and the saved HTML of both outcomes
+        run: |
+          $cases = @(
+            @{ demo = 'healthy'; exit = 0; html = '<h1>PASS</h1>', '20/20 successful' },
+            @{ demo = 'login'; exit = 1; html = '<h1>BLOCK</h1>', '0/20 successful', 'Check for a login page' }
+          )
+          foreach ($case in $cases) {
+            $page = Join-Path $env:RUNNER_TEMP "$($case.demo).html"
+            python dist/release-check.pyz --demo $case.demo --format text --html $page
+            if ($LASTEXITCODE -ne $case.exit) {
+              throw "$($case.demo): expected exit $($case.exit), got $LASTEXITCODE"
+            }
+            $html = Get-Content -Raw -Encoding utf8 $page
+            foreach ($text in $case.html) {
+              if (-not $html.Contains($text)) { throw "$($case.demo): '$text' is not in the saved page" }
+            }
+          }
+          exit 0

@@ -1,0 +1,246 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "HTTP Release Gate policy history v1",
+  "description": "Output of `http-release-gate review history --format json-v1`. Every field is always present and describes recorded runs only. Durations are in milliseconds.",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "engine",
+    "review",
+    "authorizes_deployment",
+    "check",
+    "totals",
+    "runs"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "engine": {
+      "const": "k6",
+      "description": "How percentiles are computed: k6 interpolates."
+    },
+    "review": {
+      "enum": [
+        "REVIEW",
+        "NO_RELAXATION_FOUND",
+        "INCOMPLETE"
+      ],
+      "description": "INCOMPLETE: at least one run is invalid, whatever the others show (exit 2). REVIEW: every run was compared and the proposed policy accepts one that the base policy blocks (exit 1). NO_RELAXATION_FOUND: every run was compared and there is no such one (exit 0), which proves nothing about other runs."
+    },
+    "authorizes_deployment": {
+      "const": false,
+      "description": "A replay compares two policies. It never authorizes a deployment."
+    },
+    "check": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9._-]{1,64}$",
+      "description": "The check that every manifest of the history names."
+    },
+    "totals": {
+      "type": "object",
+      "required": [
+        "newly_accepted",
+        "newly_blocked",
+        "same_decision",
+        "invalid"
+      ],
+      "properties": {
+        "newly_accepted": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 50
+        },
+        "newly_blocked": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 50
+        },
+        "same_decision": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 50
+        },
+        "invalid": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 50
+        }
+      },
+      "additionalProperties": false,
+      "description": "The number of runs with each `change`. Together they are all runs of the history."
+    },
+    "runs": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 50,
+      "items": {
+        "$ref": "#/$defs/run"
+      },
+      "description": "One entry for each run, in the order of the history."
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "run": {
+      "type": "object",
+      "required": [
+        "release",
+        "change",
+        "base",
+        "proposed",
+        "restorations",
+        "problem"
+      ],
+      "properties": {
+        "release": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._-]{1,64}$",
+          "description": "The name of the release in the history."
+        },
+        "change": {
+          "enum": [
+            "NEWLY_ACCEPTED",
+            "NEWLY_BLOCKED",
+            "SAME_DECISION",
+            "INVALID"
+          ],
+          "description": "NEWLY_ACCEPTED: base BLOCK, proposed PASS. NEWLY_BLOCKED: the reverse. INVALID: no policy was applied to this run."
+        },
+        "base": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/decision"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "proposed": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/decision"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "restorations": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^(p\\((95|99)\\)<=?[0-9.e-]+ ms|rate<=?[0-9.e-]+)$"
+          },
+          "description": "Limits of the base policy. Each one, put back alone, was tested and blocks this run again. Empty when no single one does, and for every other change than NEWLY_ACCEPTED."
+        },
+        "problem": {
+          "enum": [
+            "missing_evidence",
+            "hash_mismatch",
+            "invalid_evidence",
+            null
+          ],
+          "description": "Why the run is INVALID: there is no readable file, its bytes are not those of the manifest, or they are no complete supported run. Null for a run that was compared."
+        }
+      },
+      "additionalProperties": false,
+      "oneOf": [
+        {
+          "properties": {
+            "change": {
+              "not": {
+                "const": "INVALID"
+              }
+            },
+            "base": {
+              "$ref": "#/$defs/decision"
+            },
+            "proposed": {
+              "$ref": "#/$defs/decision"
+            },
+            "problem": {
+              "type": "null"
+            }
+          }
+        },
+        {
+          "properties": {
+            "change": {
+              "const": "INVALID"
+            },
+            "base": {
+              "type": "null"
+            },
+            "proposed": {
+              "type": "null"
+            },
+            "restorations": {
+              "maxItems": 0
+            },
+            "problem": {
+              "type": "string"
+            }
+          }
+        }
+      ]
+    },
+    "decision": {
+      "type": "object",
+      "required": [
+        "decision",
+        "violated",
+        "count",
+        "failures",
+        "p95_ms",
+        "p99_ms",
+        "groups"
+      ],
+      "properties": {
+        "decision": {
+          "enum": [
+            "PASS",
+            "BLOCK"
+          ]
+        },
+        "violated": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^(p\\((95|99)\\)<=?[0-9.e-]+ ms|rate<=?[0-9.e-]+)$"
+          },
+          "description": "The limits that block. `rate` is a fraction of the requests."
+        },
+        "count": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10000,
+          "description": "Requests of the run."
+        },
+        "failures": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10000,
+          "description": "How many of them failed."
+        },
+        "p95_ms": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 3600000
+        },
+        "p99_ms": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 3600000
+        },
+        "groups": {
+          "type": "array",
+          "maxItems": 0,
+          "description": "Always empty: a history has no k6 groups. The field is there because a decision has it in the review report too."
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

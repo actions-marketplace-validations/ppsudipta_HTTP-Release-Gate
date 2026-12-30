@@ -28,6 +28,15 @@ class Endpoint:
     max_error_bps: int | None = None
 
 
+@dataclass(frozen=True)
+class Readiness:
+    """One check before the first measured request. It never enters the statistics."""
+    route: str
+    timeout: int
+    retries: int = 0
+    delay_ms: int = 250
+
+
 def assertion(value):
     try:
         item = json.loads(value, parse_constant=reject_constant)
@@ -38,9 +47,9 @@ def assertion(value):
     return (item,)  # Distinguish an assertion of null from no assertion.
 
 
-def integer(value, field, maximum):
-    if type(value) is not int or not 1 <= value <= maximum:
-        raise ValueError(f"{field} must be an integer from 1 to {maximum}")
+def integer(value, field, maximum, minimum=1):
+    if type(value) is not int or not minimum <= value <= maximum:
+        raise ValueError(f"{field} must be an integer from {minimum} to {maximum}")
     return value
 
 
@@ -77,11 +86,28 @@ def load_policy(filename):
     return parse_policy(read_yaml(filename))
 
 
+def parse_readiness(cfg):
+    """The optional readiness section of a policy, with the limits of --ready-retries and --ready-retry-delay-ms."""
+    if "readiness" not in cfg:
+        return None
+    row = cfg["readiness"]
+    if type(row) is not dict or set(row) - {"route", "retries", "delay-ms"} or type(row.get("route")) is not str:
+        raise ValueError("readiness needs a route, with optional retries and delay-ms")
+    try:
+        route = path(row["route"])
+    except argparse.ArgumentTypeError as exc:
+        raise ValueError(f"readiness: {exc}") from None
+    return Readiness(route, integer(cfg.get("timeout-ms", 2000), "timeout-ms", 60000),
+                     integer(row.get("retries", 0), "readiness retries", 30, 0),
+                     integer(row.get("delay-ms", 250), "readiness delay-ms", 5000, 50))
+
+
 def parse_policy(cfg):
-    if type(cfg) is not dict or set(cfg) - {"port", "timeout-ms", "endpoints"}:
-        raise ValueError("expected port, optional timeout-ms and endpoints")
+    if type(cfg) is not dict or set(cfg) - {"port", "timeout-ms", "readiness", "endpoints"}:
+        raise ValueError("expected port, optional timeout-ms, optional readiness and endpoints")
     port = integer(cfg.get("port"), "port", 65535)
     timeout = integer(cfg.get("timeout-ms", 2000), "timeout-ms", 60000)
+    parse_readiness(cfg)
     rows = cfg.get("endpoints")
     if type(rows) is not list or not 1 <= len(rows) <= 20:
         raise ValueError("provide 1 to 20 endpoints")
@@ -169,11 +195,22 @@ def parse_endpoint(row, timeout):
                     expected_type, max_p99, max_error_bps)
 
 
-def write_junit(filename, reports):
-    failed = sum(item["decision"] != "pass" for item in reports)
-    root = ET.Element("testsuite", name="HTTP Release Gate", tests=str(len(reports)),
-                      failures=str(failed), errors="0", skipped="0")
+def write_junit(filename, reports, readiness=None):
+    """One test case per check. With a suite's readiness there is one more, and work that it stopped is skipped."""
+    ready = readiness is None or readiness["outcome"] == "ok"
+    failed = sum(item["decision"] != "pass" for item in reports) if ready else 1
+    root = ET.Element("testsuite", name="HTTP Release Gate", tests=str(len(reports) + (readiness is not None)),
+                      failures=str(failed), errors="0", skipped=str(0 if ready else len(reports)))
+    if readiness is not None:
+        case = ET.SubElement(root, "testcase", classname="http_release_gate", name="readiness")
+        if not ready:
+            ET.SubElement(case, "failure", message=readiness["explanation"]).text = json.dumps({readiness["outcome"]: readiness["attempts"]})
     for index, item in enumerate(reports, 1):
+        if not ready:
+            case = ET.SubElement(root, "testcase", classname="http_release_gate",
+                                 name=item.get("name") or f"endpoint-{index}")
+            ET.SubElement(case, "skipped", message="Not measured: readiness failed")
+            continue
         case = ET.SubElement(root, "testcase", classname="http_release_gate",
                              name=item.get("name") or f"endpoint-{index}",
                              time=str(sum(item["durations_ms"]) / 1000))

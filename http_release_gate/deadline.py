@@ -1,8 +1,11 @@
 """End one HTTP attempt at a fixed time, on the thread that runs it."""
 import time
 from contextlib import contextmanager
+from functools import partial
 from http.client import HTTPConnection, HTTPResponse, HTTPSConnection
 from io import BufferedReader, RawIOBase
+
+from .phases import PhaseClock
 
 
 class DeadlineExceeded(OSError):
@@ -12,15 +15,19 @@ class DeadlineExceeded(OSError):
 class _Reader(RawIOBase):
     """Bound every single read, so a trickling response cannot renew the timeout."""
 
-    def __init__(self, raw, sock, step):
-        self._raw, self._sock, self._step = raw, sock, step
+    def __init__(self, raw, sock, step, arrived=None):
+        self._raw, self._sock, self._step, self._arrived = raw, sock, step, arrived
 
     def readable(self):
         return True
 
     def readinto(self, buffer):
         with self._step(self._sock):
-            return self._raw.readinto(buffer)
+            count = self._raw.readinto(buffer)
+        if count and self._arrived:
+            self._arrived()
+            self._arrived = None
+        return count
 
     def close(self):
         self._raw.close()
@@ -34,6 +41,7 @@ class DeadlineConnection(HTTPConnection):
         super().__init__("127.0.0.1", port, timeout=timeout)
         self._socket_timeout, self._tls = timeout, tls
         self._end = time.monotonic() + deadline
+        self.phases: PhaseClock | None = None
         if tls:
             self.default_port = HTTPSConnection.default_port
 
@@ -57,9 +65,13 @@ class DeadlineConnection(HTTPConnection):
     def connect(self):
         with self._step():
             super().connect()
+        if self.phases:
+            self.phases.end("connect")
         if self._tls:
             with self._step(self.sock):
                 self.sock = self._tls.wrap_socket(self.sock, server_hostname=self.host)
+            if self.phases:
+                self.phases.end("tls")
 
     def send(self, data):
         if self.sock is None:
@@ -69,5 +81,6 @@ class DeadlineConnection(HTTPConnection):
 
     def response_class(self, sock, *args, **kwargs):
         response = HTTPResponse(sock, *args, **kwargs)
-        response.fp = BufferedReader(_Reader(response.fp.detach(), sock, self._step))
+        arrived = partial(self.phases.end, "first_byte") if self.phases else None
+        response.fp = BufferedReader(_Reader(response.fp.detach(), sock, self._step, arrived))
         return response

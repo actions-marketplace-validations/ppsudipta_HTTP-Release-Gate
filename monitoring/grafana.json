@@ -282,6 +282,71 @@
         }
       ],
       "options": {}
+    },
+    {
+      "id": 6,
+      "title": "p95 and its limit",
+      "description": "Only the measured p95 is drawn when the check has no limit.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${prometheus}"
+      },
+      "type": "timeseries",
+      "gridPos": {
+        "x": 0,
+        "y": 16,
+        "w": 24,
+        "h": 9
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "min": 0
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Limit"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "red"
+                }
+              },
+              {
+                "id": "custom.lineStyle",
+                "value": {
+                  "fill": "dash",
+                  "dash": [
+                    10,
+                    10
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "release_check_p95_seconds{instance=\"$target\"}",
+          "legendFormat": "Measured p95"
+        },
+        {
+          "refId": "B",
+          "expr": "release_check_max_p95_seconds{instance=\"$target\"}",
+          "legendFormat": "Limit"
+        }
+      ],
+      "options": {}
     }
   ]
 }

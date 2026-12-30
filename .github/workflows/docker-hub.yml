@@ -9,26 +9,31 @@ on:
 permissions:
   contents: read
 jobs:
-  publish:
-    if: github.repository_id == '1503407516' && github.repository_owner_id == '38002776' && github.ref == 'refs/heads/main'
-    environment: dockerhub
+  image:
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    env:
-      HUB_USER: ${{ inputs.namespace }}
+    outputs:
+      revision: ${{ steps.build.outputs.revision }}
+      digest: ${{ steps.verify.outputs.digest }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
           ref: refs/tags/v1.1.0
+          path: release
           persist-credentials: false
       - name: Build the release and verify both outcomes
+        id: build
+        working-directory: release
         shell: bash
         run: |
           set -euo pipefail
-          [[ "$HUB_USER" =~ ^[a-z0-9][a-z0-9_-]{2,38}$ ]]
-          image="docker.io/$HUB_USER/http-release-gate:1.1.0"
-          echo "IMAGE=$image" >> "$GITHUB_ENV"
-          docker build --label "org.opencontainers.image.revision=$(git rev-parse HEAD)" -t "$image" .
+          image=http-release-gate:1.1.0
+          revision=$(git rev-parse HEAD)
+          echo "revision=$revision" >> "$GITHUB_OUTPUT"
+          docker build --label "org.opencontainers.image.revision=$revision" -t "$image" .
           docker run --rm --network none "$image" --version | grep -F 1.1.0
           status=0
           docker run --rm --network none "$image" review demo || status=$?
@@ -38,13 +43,67 @@ jobs:
           status=0
           docker run --rm --network none "$image" --demo login || status=$?
           test "$status" = 1
+          mkdir ../image
+          skopeo copy "docker-daemon:$image" oci-archive:../image/image.tar
+      - name: List what the image holds
+        shell: bash
+        env:
+          # From syft_1.58.0_checksums.txt of the same release, which Anchore signs with Sigstore.
+          SYFT_URL: https://github.com/anchore/syft/releases/download/v1.58.0/syft_1.58.0_linux_amd64.tar.gz
+          SYFT_SHA256: 8bf6b1b9f1cd0b9eaca595f8f4b45f5d2815850a5b0f78d31fac0023772d24e8
+          SYFT_CHECK_FOR_APP_UPDATE: 'false'
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 --max-time 120 -o "$RUNNER_TEMP/syft.tar.gz" "$SYFT_URL"
+          echo "$SYFT_SHA256  $RUNNER_TEMP/syft.tar.gz" | sha256sum --check
+          tar -xzf "$RUNNER_TEMP/syft.tar.gz" -C "$RUNNER_TEMP" syft
+          "$RUNNER_TEMP/syft" scan oci-archive:image/image.tar --source-name http-release-gate \
+            -o spdx-json@2.3=image/image.spdx.json
+          jq -e 'any(.packages[]; .name | ascii_downcase == "pyyaml")' image/image.spdx.json
+      - name: Verify the SBOM against the image and the release commit
+        id: verify
+        env:
+          REVISION: ${{ steps.build.outputs.revision }}
+        run: |
+          digest=$(python3 tools/verify_sbom.py image/image.tar image/image.spdx.json --revision "$REVISION")
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: image-sbom
+          path: image/
+          if-no-files-found: error
+  publish:
+    needs: image
+    if: github.repository_id == '1503407516' && github.repository_owner_id == '38002776' && github.ref == 'refs/heads/main'
+    environment: dockerhub
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      HUB_USER: ${{ inputs.namespace }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: image-sbom
+          path: image
+      - name: Verify the image and its SBOM once more
+        env:
+          REVISION: ${{ needs.image.outputs.revision }}
+          DIGEST: ${{ needs.image.outputs.digest }}
+        run: test "$(python3 tools/verify_sbom.py image/image.tar image/image.spdx.json --revision "$REVISION")" = "$DIGEST"
       - name: Publish only the tested version
         env:
           TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+          DIGEST: ${{ needs.image.outputs.digest }}
+        shell: bash
         run: |
-          set -eu
+          set -euo pipefail
+          [[ "$HUB_USER" =~ ^[a-z0-9][a-z0-9_-]{2,38}$ ]]
+          image="docker://docker.io/$HUB_USER/http-release-gate:1.1.0"
           test -n "$TOKEN"
-          trap 'docker logout' EXIT
-          printf '%s' "$TOKEN" | docker login -u "$HUB_USER" --password-stdin
-          docker push "$IMAGE"
-          docker manifest inspect "$IMAGE" > /dev/null
+          trap 'skopeo logout docker.io' EXIT
+          printf '%s' "$TOKEN" | skopeo login -u "$HUB_USER" --password-stdin docker.io
+          skopeo copy --preserve-digests oci-archive:image/image.tar "$image"
+          test "$(skopeo inspect --format '{{.Digest}}' "$image")" = "$DIGEST"

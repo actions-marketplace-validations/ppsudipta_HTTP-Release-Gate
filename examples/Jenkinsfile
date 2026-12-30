@@ -9,11 +9,16 @@ pipeline {
                     set -eu
                     python3 release-check.pyz --port 8001 --ready /health --work /api/products \\
                       --require-key products --samples 50 --min-pct 98 --max-p95-ms 350 \\
-                      --html "gate-$BUILD_NUMBER.html" --format json > "gate-$BUILD_NUMBER.json"
+                      --html "gate-$BUILD_NUMBER.html" --junit "gate-$BUILD_NUMBER.xml" \\
+                      --format json > "gate-$BUILD_NUMBER.json"
                 '''
             }
             post {
-                always { archiveArtifacts artifacts: "gate-${env.BUILD_NUMBER}.*", allowEmptyArchive: true }
+                always {
+                    archiveArtifacts artifacts: "gate-${env.BUILD_NUMBER}.*", allowEmptyArchive: true
+                    // No file after an invalid option: the exit code has failed the build already.
+                    junit testResults: "gate-${env.BUILD_NUMBER}.xml", allowEmptyResults: true
+                }
             }
         }
     }

@@ -1,6 +1,7 @@
 """Check a local HTTP service before promoting a build. Python 3.10+."""
 import argparse
 import json
+import math
 import re
 import sys
 import time
@@ -12,6 +13,7 @@ from http.client import HTTPConnection, HTTPException, HTTPSConnection
 from .artifacts import check_id, compare_files, versioned, write_versioned
 from .deadline import DeadlineConnection, DeadlineExceeded
 from .lab import LabService, serve
+from .phases import PhaseClock, phase_lines, phase_report
 from .report import (
     decision_label,
     explain,
@@ -21,6 +23,8 @@ from .report import (
     markdown_report,
     markdown_suite_report,
     percent,
+    readiness_summary,
+    warm_up_summary,
 )
 from .request import (
     Request,
@@ -42,7 +46,9 @@ from .shape import (
     matches_field_type,
     save_shape,
 )
-from .suite import assertion, integer, load_policy, write_junit
+from .suite import assertion, integer, parse_policy, parse_readiness, read_yaml, write_junit
+
+VERSION = "1.1.0"
 
 MAX_BODY = 65536
 MAX_WORK_BODY = 1024 * 1024
@@ -82,8 +88,9 @@ def _resolve_pointer(data: object, tokens: tuple[str, ...]) -> object:
 
 def _make_connection(port: int, request: Request) -> HTTPConnection:
     timeout = request.timeout_ms / 1000
-    if request.deadline_ms is not None:
-        return DeadlineConnection(port, timeout=timeout, deadline=request.deadline_ms / 1000, tls=request.tls)
+    if request.deadline_ms is not None or request.phase_timings:
+        deadline = math.inf if request.deadline_ms is None else request.deadline_ms / 1000
+        return DeadlineConnection(port, timeout=timeout, deadline=deadline, tls=request.tls)
     if request.tls:
         return HTTPSConnection("127.0.0.1", port, timeout=timeout, context=request.tls)
     return HTTPConnection("127.0.0.1", port, timeout=timeout)
@@ -94,7 +101,8 @@ def probe(port: int, endpoint: str, required_key: str | None = None, *,
           connection: HTTPConnection | None = None,
           captured_shape: list[dict] | None = None,
           drift_out: list[str] | None = None,
-          invalid_lengths: deque[int] | None = None) -> str:
+          invalid_lengths: deque[int] | None = None,
+          phases: PhaseClock | None = None) -> str:
     if request is None:
         request = Request()
     owns_connection = connection is None
@@ -108,9 +116,17 @@ def probe(port: int, endpoint: str, required_key: str | None = None, *,
         headers["Content-Type"] = "application/json"
     checks_value = required_key is not None or request.pointer is not None
     needs_json = checks_value or request.shape is not None or request.capture_shape
+    if isinstance(connection, DeadlineConnection):
+        connection.phases = phases
     try:
+        if phases:
+            phases.restart()
         connection.request(method, endpoint, body=request.body, headers=headers)
+        if phases:
+            phases.end("send")
         response = connection.getresponse()
+        if phases:
+            phases.end("headers")
         if response.status not in request.expected_statuses:
             if not owns_connection:
                 response.read(MAX_BODY)
@@ -129,11 +145,15 @@ def probe(port: int, endpoint: str, required_key: str | None = None, *,
                 return mismatch
         if needs_json or read_body:
             limit = MAX_BODY if needs_json else MAX_WORK_BODY
+            if phases:
+                phases.restart()
             body = response.read(limit + 1)
             if len(body) > limit:
                 return "body_too_large"
             if response.length:
                 return "truncated_body"
+            if phases:
+                phases.end("body")
         elif not owns_connection:
             response.read(MAX_BODY)
         if needs_json:
@@ -178,6 +198,8 @@ def probe(port: int, endpoint: str, required_key: str | None = None, *,
             connection.close()
         return "transport_error"
     finally:
+        if phases and needs_json and "body" in phases.ended_ns:
+            phases.end("validate")
         if owns_connection:
             connection.close()
 
@@ -203,7 +225,7 @@ def success_impossible(requested: int, successes: int, remaining: int, min_pct: 
 
 
 def parallel_samples(port, work, key, request, samples, workers, *, invalid_lengths=None,
-                     min_pct=None):
+                     min_pct=None, clocks=None):
     """Run ``samples`` probes on ``workers`` threads, in submission order.
 
     With ``min_pct`` set, stop scheduling new attempts as soon as success
@@ -212,8 +234,9 @@ def parallel_samples(port, work, key, request, samples, workers, *, invalid_leng
     unstarted attempts are simply absent from the result.
     """
     def attempt(index):
+        timing = {} if clocks is None else {"phases": clocks.setdefault(index, PhaseClock())}
         started = time.perf_counter_ns()
-        result = probe(port, work, key, read_body=True, request=request, invalid_lengths=invalid_lengths)
+        result = probe(port, work, key, read_body=True, request=request, invalid_lengths=invalid_lengths, **timing)
         return index, result, time.perf_counter_ns() - started
 
     pool = ThreadPoolExecutor(max_workers=workers, thread_name_prefix="gate-worker")
@@ -248,25 +271,40 @@ def parallel_samples(port, work, key, request, samples, workers, *, invalid_leng
         pool.shutdown(wait=True, cancel_futures=True)
 
 
+def wait_until_ready(port: int, route: str, request: Request, retries: int, delay_ms: int) -> tuple[str, int]:
+    """Probe until the first success, retries included: the last outcome and the number of attempts."""
+    # Only the work route receives credentials or a body.
+    ready_req = Request(tls=request.tls, timeout_ms=request.timeout_ms)
+    outcome = probe(port, route, request=ready_req)
+    attempts = 1
+    while outcome != "ok" and attempts <= retries:
+        time.sleep(delay_ms / 1000)
+        outcome = probe(port, route, request=ready_req)
+        attempts += 1
+    return outcome, attempts
+
+
 def check(port: int, ready: str | None, work: str, samples: int, min_pct: int,
           key: str | None, max_p95_ms: int | None = None, *,
+          readiness: str = "skipped",
           request: Request | None = None, ready_retries: int = 0,
           ready_retry_delay_ms: int = 250, concurrency: int = 1,
           max_p99_ms: int | None = None, error_bps: int | None = None,
-          stop_when_impossible: bool = False) -> dict:
+          stop_when_impossible: bool = False, warm_up: int = 0) -> dict:
     if request is None:
         request = Request()
-    # Only the work route receives credentials or a body.
-    if ready is None:
-        readiness = "skipped"
-    else:
-        ready_req = Request(tls=request.tls, timeout_ms=request.timeout_ms)
-        readiness = probe(port, ready, request=ready_req)
-        for _ in range(ready_retries):
-            if readiness == "ok":
-                break
-            time.sleep(ready_retry_delay_ms / 1000)
-            readiness = probe(port, ready, request=ready_req)
+    # A suite probes once for all of its endpoints and hands the outcome in.
+    if ready is not None:
+        readiness, _ = wait_until_ready(port, ready, request, ready_retries, ready_retry_delay_ms)
+    healthy = readiness in ("ok", "skipped")
+    warm_outcomes: Counter[str] = Counter()
+    warm_durations: list[int] = []
+    while healthy and len(warm_durations) < warm_up:
+        started = time.perf_counter_ns()
+        result = probe(port, work, key, read_body=True, request=request)
+        warm_durations.append(time.perf_counter_ns() - started)
+        warm_outcomes[result] += 1
+        healthy = result == "ok"
     results: Counter[str] = Counter()
     failures = []
     durations = []
@@ -275,25 +313,29 @@ def check(port: int, ready: str | None, work: str, samples: int, min_pct: int,
     probe_kwargs: dict = {}
     # Workers append at most one count per attempt. Never retain array contents.
     invalid_lengths: deque[int] = deque()
+    clocks: dict[int, PhaseClock] = {}
     if request.min_items is not None or request.max_items is not None:
         probe_kwargs["invalid_lengths"] = invalid_lengths
     if request.capture_shape:
         probe_kwargs["captured_shape"] = captured_shape
     if request.shape is not None:
         probe_kwargs["drift_out"] = drift_lines
-    if readiness in ("ok", "skipped") and concurrency > 1:
+    if healthy and concurrency > 1:
         for index, result, elapsed in parallel_samples(
                 port, work, key, request, samples, concurrency,
                 invalid_lengths=invalid_lengths,
-                min_pct=min_pct if stop_when_impossible else None):
+                min_pct=min_pct if stop_when_impossible else None,
+                clocks=clocks if request.phase_timings else None):
             durations.append(elapsed)
             results[result] += 1
             if result != "ok":
                 failures.append({"request": index, "outcome": result})
-    elif readiness in ("ok", "skipped"):
+    elif healthy:
         conn = _make_connection(port, request) if request.keep_alive else None
         try:
             for index in range(1, samples + 1):
+                if request.phase_timings:
+                    probe_kwargs["phases"] = clocks[index] = PhaseClock()
                 started = time.perf_counter_ns()
                 if conn is not None:
                     result = probe(port, work, key, read_body=True, request=request, connection=conn, **probe_kwargs)
@@ -348,12 +390,20 @@ def check(port: int, ready: str | None, work: str, samples: int, min_pct: int,
         report["concurrency"] = concurrency
     if request.deadline_ms is not None:
         report["deadline_ms"] = request.deadline_ms
+    if request.phase_timings:
+        report["phases"] = phase_report([clocks[index] for index in sorted(clocks)])
     if stop_when_impossible:
         report.update(requested_samples=samples, completed_samples=total,
                       skipped_samples=samples - total, early_stopped=early_stopped,
                       partial=early_stopped)
         if early_stopped:
             report["reason"] = "success_impossible"
+    if warm_up:
+        report["warm_up"] = {"requested": warm_up, "completed": len(warm_durations),
+                             "outcomes": dict(warm_outcomes),
+                             "durations_ms": [ns / 1_000_000 for ns in warm_durations]}
+        if warm_durations and not healthy:
+            report["reason"] = "warm_up_failed"
     if max_p99_ms is not None:
         report.update(p99_ms=p99_ns / 1_000_000 if p99_ns is not None else None,
                       max_p99_ms=max_p99_ms, p99_exceeded=tail_slow)
@@ -407,6 +457,8 @@ def render(report):
         extra += f"Workers     {report['concurrency']}\n"
     if "deadline_ms" in report:
         extra += f"Deadline    {report['deadline_ms']} ms for each attempt\n"
+    if "warm_up" in report:
+        extra += f"Warm-up     {warm_up_summary(report)}\n"
     if "p99_ms" in report:
         value = "skipped" if report["p99_ms"] is None else f"{report['p99_ms']} ms"
         extra += f"p99         {value} (limit {report['max_p99_ms']} ms)\n"
@@ -416,10 +468,11 @@ def render(report):
         extra += (f"Stopped     early: {report['completed_samples']} of "
                   f"{report['requested_samples']} samples completed, "
                   f"{report['skipped_samples']} skipped (statistics are partial)\n")
+    phases = phase_lines(report) if "phases" in report else ""
     return prefix + extra + (f"Readiness   {report['ready']}\n"
             f"Requests    {result}\n"
             f"Error rate  {errors}\n"
-            f"p95         {latency(report)}\n"
+            f"p95         {latency(report)}\n{phases}"
             f"Minimum     {report['minimum_pct']}%\n"
             f"Decision    {decision_label(report)}\n"
             f"Reason      {explain(report)}")
@@ -438,14 +491,17 @@ def _exposition(families):
 def prometheus_suite(suite):
     """A gauge snapshot of one suite. The only label is an endpoint's position in the policy."""
     rows = [(f'{{endpoint="{index}"}}', row) for index, row in enumerate(suite["endpoints"], 1)]
+    ready = ([("ready", "One for HTTP 200, zero for failure, NaN when skipped.",
+               [("", int(suite["readiness"]["outcome"] == "ok"))])] if "readiness" in suite else [])
     return _exposition([
         ("passed", "One if the last release check passed.", [("", int(suite["decision"] == "pass"))]),
+        *ready,
         ("endpoint_passed", "One if this policy entry passed its last check.",
          [(label, int(row["decision"] == "pass")) for label, row in rows]),
         ("endpoint_success_ratio", "Fraction of requests that passed for this policy entry.",
-         [(label, row["outcomes"].get("ok", 0) / row["samples"]) for label, row in rows]),
+         [(label, row["outcomes"].get("ok", 0) / row["samples"] if row["samples"] else "NaN") for label, row in rows]),
         ("endpoint_p95_seconds", "Nearest-rank p95 of request durations in seconds for this policy entry.",
-         [(label, row["p95_ms"] / 1000) for label, row in rows]),
+         [(label, row["p95_ms"] / 1000 if row["samples"] else "NaN") for label, row in rows]),
         ("timestamp_seconds", "Unix time when the latest check finished.", [("", int(time.time()))]),
     ])
 
@@ -497,10 +553,17 @@ def run_suite(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
     if disallowed or args.ignore_field or args.method != "GET":
         parser.error("--config supports GET, HTTPS, JUnit, HTML, keep-alive and text, JSON, markdown or Prometheus output")
     try:
-        args.port, endpoints = load_policy(args.config)
+        policy = read_yaml(args.config)
+        args.port, endpoints = parse_policy(policy)
+        ready = parse_readiness(policy)
         base = request_options(args)
     except ValueError as exc:
         parser.error(str(exc))
+    readiness, attempts, summary = "skipped", 0, ""
+    if ready is not None:
+        readiness, attempts = wait_until_ready(args.port, ready.route, replace(base, timeout_ms=ready.timeout),
+                                               ready.retries, ready.delay_ms)
+        summary = readiness_summary(readiness, attempts)
     reports = []
     for endpoint in endpoints:
         request = replace(base, timeout_ms=endpoint.timeout, expected=endpoint.expected,
@@ -509,7 +572,7 @@ def run_suite(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
                           min_items=endpoint.min_items, max_items=endpoint.max_items,
                           expected_type=endpoint.expected_type)
         report = check(args.port, None, endpoint.route, endpoint.samples, endpoint.minimum,
-                       endpoint.key, endpoint.budget, request=request,
+                       endpoint.key, endpoint.budget, readiness=readiness, request=request,
                        max_p99_ms=endpoint.max_p99_ms, error_bps=endpoint.max_error_bps)
         if endpoint.name is not None:
             report["name"] = endpoint.name
@@ -520,11 +583,13 @@ def run_suite(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
     passed = all(r["decision"] == "pass" for r in reports)
     decision = "pass" if passed else "block"
     suite: dict[str, object] = {"decision": decision, "endpoints": reports}
+    if ready is not None:
+        suite["readiness"] = {"outcome": readiness, "attempts": attempts, "explanation": summary}
     if args.report_only:
         suite["enforced"] = False
     if args.junit is not None:
         try:
-            write_junit(args.junit, reports)
+            write_junit(args.junit, reports, suite.get("readiness"))
         except OSError:
             parser.error("cannot create JUnit report")
     if args.html:
@@ -539,6 +604,8 @@ def run_suite(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
     elif args.format == "prometheus":
         print(prometheus_suite(suite))
     elif args.format == "text" or (args.format is None and sys.stdout.isatty()):
+        if summary:
+            print(summary)
         for i, report in enumerate(reports, 1):
             label = f"Endpoint {i} ({report['name']})" if "name" in report else f"Endpoint {i}"
             print(f"{label}\n{render(report)}")
@@ -551,9 +618,10 @@ def run_suite(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False,
                                      epilog="Use review to compare policies offline, evaluate to check saved k6 data, "
+                                     "audit to record what a review examined, "
                                      "init to generate YAML, --validate-config FILE to validate "
                                             "offline, or compare BASELINE CANDIDATE for saved reports.")
-    parser.add_argument("--version", action="version", version="http-release-gate 1.1.0")
+    parser.add_argument("--version", action="version", version=f"http-release-gate {VERSION}")
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--config", metavar="YAML", help="check a list of local GET endpoints")
     parser.add_argument("--timeout-ms", type=int, help="socket timeout in milliseconds (default 2000)")
@@ -593,6 +661,10 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--method", choices=["GET", "HEAD", "POST"], default="GET")
     parser.add_argument("--json-env", metavar="NAME", help="environment variable holding a repeatable JSON POST body")
     parser.add_argument("--samples", type=int, help="1 to 100 requests (default 20 GET/HEAD or 1 POST)")
+    parser.add_argument("--warm-up", type=int, metavar="N",
+                        help="send 0-20 unmeasured requests before the samples of a single GET check (default 0)")
+    parser.add_argument("--phase-timings", action="store_true",
+                        help="add the time of each phase, from connecting to validating, to JSON and text")
     parser.add_argument("--concurrency", type=int, help="1-8 workers for a single local GET route")
     parser.add_argument("--max-p99-ms", type=int, help="maximum nearest-rank p99 in milliseconds")
     parser.add_argument("--max-error-pct", type=error_budget, metavar="PERCENT",
@@ -656,6 +728,9 @@ def main(argv: list[str] | None = None) -> int:
         from .review import evaluate
         from .review import main as review
         return (evaluate if argv[0] == "evaluate" else review)(argv[1:])
+    if argv[:1] == ["audit"]:
+        from .audit import main as audit
+        return audit(argv[1:])
     if argv[:1] == ["init"]:
         from .setup_policy import generate
         return generate(argv[1:])
@@ -704,6 +779,11 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("port must be between 1 and 65535")
     if not 1 <= args.samples <= 100 or not 1 <= args.min_pct <= 100:
         parser.error("samples and min-pct must each be between 1 and 100")
+    if args.warm_up is not None and not 0 <= args.warm_up <= 20:
+        parser.error("warm-up must be between 0 and 20")
+    if args.warm_up and (args.method != "GET" or args.baseline_port is not None
+                         or args.demo == "drift" or args.interactive):
+        parser.error("--warm-up needs a single GET check")
     if args.concurrency is not None:
         if not 1 <= args.concurrency <= min(args.samples, 8):
             parser.error("concurrency must be 1-8 and cannot exceed samples")
@@ -753,7 +833,8 @@ def main(argv: list[str] | None = None) -> int:
                           expected_statuses=expected_statuses, shape=expected_shape,
                           ignore_fields=tuple(args.ignore_field), capture_shape=bool(args.save_shape),
                           min_items=args.min_items, max_items=args.max_items, expected_type=args.expect_type,
-                          pointer=json_pointer(args.json_pointer) if args.json_pointer is not None else None)
+                          pointer=json_pointer(args.json_pointer) if args.json_pointer is not None else None,
+                          phase_timings=args.phase_timings)
     except ValueError as exc:
         parser.error(str(exc))
     if args.interactive:
@@ -779,7 +860,7 @@ def main(argv: list[str] | None = None) -> int:
                      args.max_p95_ms, request=request, ready_retries=args.ready_retries,
                      ready_retry_delay_ms=args.ready_retry_delay_ms,
                      concurrency=args.concurrency or 1, max_p99_ms=args.max_p99_ms, error_bps=args.max_error_pct,
-                     stop_when_impossible=args.stop_when_impossible)
+                     stop_when_impossible=args.stop_when_impossible, warm_up=args.warm_up or 0)
 
     def simulate(scenario: str) -> dict:
         service = LabService()

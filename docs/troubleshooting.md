@@ -43,3 +43,7 @@ If your `/ready` endpoint returns `401` or `403` without a token, skip the separ
 ```sh
 http-release-gate --port 8001 --route /api/products --auth-env API_AUTH
 ```
+
+## Offline review is not a deployment decision
+
+Check that the installed tool matches the tagged documentation. See [unreleased changes](../CHANGELOG.md#unreleased) if an option shown on main is missing. A review exit 1 means a newly accepted case was found; exit 0 means no relaxation was found in the supported bounded search, not that deployment is safe. Exit 2 means invalid or unsupported input. See [policy review](policy-review.md#choose-the-command-for-the-decision) and [planned features](../ROADMAP.md#planned-feature-backlog). Never share raw private evidence when asking for help.

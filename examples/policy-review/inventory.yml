@@ -1,0 +1,8 @@
+version: 1
+endpoints:
+  - id: checkout
+    requires: [max-p95-ms, max-p99-ms]
+  - id: search
+    requires: [error-budget, require-key]
+  - id: payment
+    requires: [expect-status, error-budget]

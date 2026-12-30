@@ -1,0 +1,38 @@
+name: Compare a policy with an inventory
+# Says which expected checks gate.yml of a pull request does not configure. No traffic, no secrets, no approval of a
+# deployment.
+on:
+  pull_request:
+    paths: [gate.yml]
+permissions:
+  contents: read
+jobs:
+  policy-coverage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0 # The base commit has to be there.
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: '3.12'
+      - name: Install a fixed release
+        run: python3 -m pip install --no-input http-release-gate==1.2.0 # The first one with `review coverage`.
+      - name: Compare with the inventory
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          PROPOSED: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -eu
+          # The inventory is read from the base commit, so a pull request cannot shorten it for itself.
+          git show "$BASE:inventory.yml" > "$RUNNER_TEMP/inventory.yml" || exit 2
+          git show "$PROPOSED:gate.yml" > "$RUNNER_TEMP/gate.yml" || exit 2
+          status=0
+          http-release-gate review coverage "$RUNNER_TEMP/inventory.yml" "$RUNNER_TEMP/gate.yml" --markdown > "$RUNNER_TEMP/summary.md" || status=$?
+          if [ "$status" -gt 1 ]; then
+            echo "### Policy coverage: not possible. Check both files by hand." > "$RUNNER_TEMP/summary.md"
+          fi
+          cat "$RUNNER_TEMP/summary.md" >> "$GITHUB_STEP_SUMMARY"
+          exit "$status" # 1 is a gap, 2 an invalid inventory or policy.

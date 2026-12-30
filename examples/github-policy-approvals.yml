@@ -1,0 +1,64 @@
+name: Decide on policy findings
+# Reviewers approve or reject single weakened rules of gate.yml with comments on a pull request. The result is a comment
+# too. Nothing here is a required check or approves a deployment. Nothing of the pull request is checked out or run.
+on:
+  issue_comment: # Takes this file from the default branch, for pull requests from forks too.
+    types: [created, edited, deleted]
+permissions: {}
+concurrency:
+  # One run for each pull request at a time. GitHub drops a waiting run for a newer one, which reads all comments again.
+  # Any other comment gets a group of its own, so that it never takes the place of a command.
+  group: >-
+    policy-approvals-${{ github.event.issue.pull_request && (startsWith(github.event.comment.body, '/policy ') ||
+    startsWith(github.event.changes.body.from, '/policy ')) && github.event.issue.number || github.run_id }}
+jobs:
+  decide:
+    if: >-
+      github.event.issue.pull_request && (startsWith(github.event.comment.body, '/policy ') ||
+      startsWith(github.event.changes.body.from, '/policy '))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      text: ${{ steps.decide.outputs.text }}
+    steps:
+      # The script is not in the package. Pin the commit of a release that you have read.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: ppsudipta/HTTP-Release-Gate
+          ref: v1.2.0 # The first one with tools/policy_approvals.py.
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: '3.12'
+      - name: Install the same release
+        run: python3 -m pip install --no-input .
+      - name: Decide
+        id: decide
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PULL_REQUEST: ${{ github.event.issue.number }}
+        run: |
+          set -eu
+          python3 -m tools.policy_approvals > "$RUNNER_TEMP/decisions.md" # Exit 2: no state.
+          cat "$RUNNER_TEMP/decisions.md" >> "$GITHUB_STEP_SUMMARY"
+          { echo 'text<<END_OF_DECISIONS'; cat "$RUNNER_TEMP/decisions.md"; echo END_OF_DECISIONS; } >> "$GITHUB_OUTPUT"
+  publish:
+    needs: decide
+    if: ${{ !cancelled() && needs.decide.result != 'skipped' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pull-requests: write # This job reads no policy and no comment.
+    steps:
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PULL_REQUEST: ${{ github.event.issue.number }}
+          TEXT: ${{ needs.decide.outputs.text }}
+        run: |
+          set -eu
+          none="### Policy decisions: not possible. No finding counts as approved. See the log of run $GITHUB_RUN_ID."
+          gh api --silent "repos/$GITHUB_REPOSITORY/issues/$PULL_REQUEST/comments" -f body="${TEXT:-$none}"

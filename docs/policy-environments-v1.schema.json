@@ -1,0 +1,260 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "HTTP Release Gate policy environments v1",
+  "description": "Output of `http-release-gate review environments --format json-v1`: where the native policies of several environments differ. Every field is always present. Nothing was measured.",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "review",
+    "authorizes_deployment",
+    "environments",
+    "totals",
+    "endpoints",
+    "unused_entries"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "review": {
+      "enum": [
+        "NO_OPEN_DIFFERENCES",
+        "OPEN_DIFFERENCES"
+      ],
+      "description": "OPEN_DIFFERENCES: at least one check is not the same everywhere and not documented (exit 1). NO_OPEN_DIFFERENCES: there is none (exit 0)."
+    },
+    "authorizes_deployment": {
+      "const": false,
+      "description": "A comparison of files is no measurement. This report never authorizes a promotion or a deployment."
+    },
+    "environments": {
+      "type": "array",
+      "minItems": 2,
+      "maxItems": 10,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9._-]{1,64}$"
+      },
+      "description": "The names given on the command line, in that order."
+    },
+    "totals": {
+      "type": "object",
+      "required": [
+        "checks",
+        "same",
+        "different",
+        "missing",
+        "incompatible",
+        "documented"
+      ],
+      "properties": {
+        "checks": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "All checks of the report: the sum of the next four."
+        },
+        "same": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "different": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "missing": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "incompatible": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "documented": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Those of the last three that the list of differences explains."
+        }
+      },
+      "additionalProperties": false
+    },
+    "endpoints": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 200,
+      "items": {
+        "$ref": "#/$defs/endpoint"
+      },
+      "description": "Every endpoint of any environment, sorted by name."
+    },
+    "unused_entries": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 200
+      },
+      "description": "Entries of the list of differences, counted from 1, that match nothing. They do not change the result."
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "endpoint": {
+      "type": "object",
+      "required": [
+        "id",
+        "checks"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._-]{1,64}$",
+          "description": "The name of the endpoint in each policy."
+        },
+        "checks": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/check"
+          },
+          "description": "First `endpoint` when an environment does not have it, then each check that at least one environment writes down. With the endpoint in a single environment there is only the first."
+        }
+      },
+      "additionalProperties": false
+    },
+    "check": {
+      "type": "object",
+      "required": [
+        "check",
+        "result",
+        "documented",
+        "entries",
+        "strictest",
+        "values"
+      ],
+      "properties": {
+        "check": {
+          "enum": [
+            "endpoint",
+            "route",
+            "expect-status",
+            "error-budget",
+            "samples",
+            "timeout-ms",
+            "max-p95-ms",
+            "max-p99-ms",
+            "expect-content-type",
+            "require-header",
+            "require-key",
+            "expect-type",
+            "min-items",
+            "max-items",
+            "expect-json"
+          ],
+          "description": "The name of a setting, `error-budget` for `min-pct` or `max-error-pct`, or `endpoint`."
+        },
+        "result": {
+          "enum": [
+            "SAME",
+            "DIFFERENT",
+            "MISSING",
+            "INCOMPATIBLE"
+          ],
+          "description": "SAME: every environment with the endpoint applies the same. MISSING: at least one of them has no such check. INCOMPATIBLE: all have it, for different values of `require-key`. DIFFERENT: any other difference."
+        },
+        "documented": {
+          "type": "boolean",
+          "description": "The environments without a matching entry agree. Always false for SAME."
+        },
+        "entries": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 200
+          },
+          "description": "The matching entries of the list of differences, counted from 1. Their reasons are never given."
+        },
+        "strictest": {
+          "type": "array",
+          "maxItems": 10,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9._-]{1,64}$"
+          },
+          "description": "The environments with the strictest limit. Empty for SAME and where no value is stricter than all the others."
+        },
+        "values": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 10,
+          "items": {
+            "$ref": "#/$defs/value"
+          },
+          "description": "One for each environment, in their order."
+        }
+      },
+      "additionalProperties": false
+    },
+    "value": {
+      "type": "object",
+      "required": [
+        "environment",
+        "state",
+        "value",
+        "group"
+      ],
+      "properties": {
+        "environment": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._-]{1,64}$"
+        },
+        "state": {
+          "enum": [
+            "SET",
+            "DEFAULT",
+            "ABSENT",
+            "NO_ENDPOINT"
+          ],
+          "description": "SET: the policy writes it down. DEFAULT: a live check applies it anyway. ABSENT: there is no such check. NO_ENDPOINT: the policy does not have the endpoint."
+        },
+        "value": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "number",
+              "minimum": 0
+            },
+            {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 10,
+              "uniqueItems": true,
+              "items": {
+                "type": "integer",
+                "minimum": 100,
+                "maximum": 599
+              }
+            }
+          ],
+          "description": "The limit, with `error-budget` as the percentage of requests that may fail, or the list of statuses. Null for any other check, whose value is never given, and where there is none."
+        },
+        "group": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1,
+          "maximum": 10,
+          "description": "Environments with the same number agree. Null where there is no value."
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}
