@@ -1,0 +1,125 @@
+name: Maintainer digest
+on:
+  schedule:
+    - cron: '27 20 * * *' # 01:57 IST, before the maintainer review
+  workflow_dispatch:
+permissions:
+  contents: read
+  issues: read
+  pull-requests: read
+concurrency: maintainer-digest
+jobs:
+  report:
+    if: github.repository_id == '1503407516' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Summarize public activity
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 -I - <<'PY'
+          import datetime as dt
+          import json
+          import os
+          import subprocess
+          import time
+
+          def query(document, cursor=None):
+              command = ['gh', 'api', 'graphql', '-f', 'query=' + document]
+              if cursor:
+                  command.extend(['-f', 'cursor=' + cursor])
+              for delay in (0, 5, 20):
+                  time.sleep(delay)
+                  result = subprocess.run(command, capture_output=True, timeout=60)
+                  if result.returncode == 0:
+                      response = json.loads(result.stdout)
+                      if not response.get('errors'):
+                          return response['data']
+              raise RuntimeError('GitHub query failed after three attempts. Check permissions and rate limits.')
+
+          def pages(document, key):
+              cursor = None
+              while True:
+                  data = query(document, cursor)
+                  page = data.get('repository', data)[key]
+                  yield from page['nodes']
+                  if not page['pageInfo']['hasNextPage']:
+                      break
+                  cursor = page['pageInfo']['endCursor']
+
+          def opened(key, extra):
+              return pages('''query($cursor:String) {
+                repository(owner:"ppsudipta", name:"HTTP-Release-Gate") {
+                  ''' + key + '''(states:OPEN, first:40, after:$cursor) {
+                    pageInfo { hasNextPage endCursor }
+                    nodes {
+                      number updatedAt
+                      comments(last:1) { nodes { author { login } bodyText } }
+                      ''' + extra + '''
+                    }
+                  }
+                }
+              }''', key)
+
+          now = dt.datetime.now(dt.timezone.utc)
+          root = 'https://github.com/ppsudipta/HTTP-Release-Gate'
+          lines = ['# Maintainer digest']
+          issues = list(opened('issues', 'assignees(first:1) { totalCount }'))
+          count = sum(item['assignees']['totalCount'] == 0 for item in issues)
+          lines.append(f'Open issues without an assignee: **{count}**')
+          if count < 10:
+              lines.append('**Below 10.** Recount after assignments before planning a batch.')
+              print('::warning::Fewer than ten unassigned issues')
+          pulls = list(opened('pullRequests', 'mergeable isDraft reviewDecision'))
+          lines.append(f'Open pull requests: **{len(pulls)}**')
+          lines.append('## Review queue')
+          for item in issues + pulls:
+              flags = []
+              if 'mergeable' in item:
+                  flags.append(item['mergeable'])
+                  if item['isDraft']:
+                      flags.append('draft')
+                  if item['reviewDecision']:
+                      flags.append(item['reviewDecision'])
+              last = item['comments']['nodes']
+              if last and (last[0]['author'] or {}).get('login') not in ('ppsudipta', 'github-actions[bot]'):
+                  text = last[0]['bodyText'].strip()
+                  flags.append('check reply')
+                  if text in ('/assign', '/claim', '/unassign') and 'assignees' in item:
+                      flags.append('assignment requested' if text != '/unassign' else 'withdrawal requested')
+              if now - dt.datetime.fromisoformat(item["updatedAt"].replace("Z", "+00:00")) >= dt.timedelta(days=7):
+                  flags.append('inactive 7+ days, consider a reminder')
+              if flags:
+                  n = item['number']
+                  lines.append(f'- [#{n}]({root}/issues/{n}) ' + ', '.join(flags))
+          lines.append('## External public PRs updated in the last 72 hours')
+          since = (now - dt.timedelta(hours=72)).strftime('%Y-%m-%dT%H:%M:%SZ')
+          external = '''query($cursor:String) {
+            search(type:ISSUE, first:30, after:$cursor,
+              query:"is:pr is:public author:ppsudipta -user:ppsudipta updated:>=SINCE") {
+              pageInfo { hasNextPage endCursor }
+              nodes { ... on PullRequest {
+                url mergedAt repository { isPrivate nameWithOwner }
+                reviews(last:50, states:[APPROVED]) { nodes { submittedAt author { __typename } } }
+              } }
+            }
+          }'''.replace('SINCE', since)
+          try:
+              for pr in pages(external, 'search'):
+                  if not pr or pr['repository']['isPrivate']:
+                      continue
+                  events = []
+                  if (pr['mergedAt'] or '') >= since:
+                      events.append('merged')
+                  if any((r['author'] or {}).get('__typename') == 'User' and
+                         (r['submittedAt'] or '') >= since for r in pr['reviews']['nodes']):
+                      events.append('human approval recorded')
+                  if events:
+                      lines.append("- [" + pr['repository']['nameWithOwner'] + "](" + pr['url'] + ") " + ', '.join(events))
+          except RuntimeError:
+              lines.append('External lookup unavailable. Use the existing independent check.')
+              print('::warning::External PR lookup unavailable')
+          with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as summary:
+              print('\n\n'.join(lines), file=summary)
+          PY

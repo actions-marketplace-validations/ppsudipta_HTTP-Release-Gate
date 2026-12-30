@@ -1,0 +1,51 @@
+name: Confirm issue assignments
+on:
+  issues:
+    types: [assigned]
+permissions: {}
+concurrency:
+  group: confirm-assignment-${{ github.event.issue.number }}-${{ github.event.assignee.id }}
+  cancel-in-progress: false
+jobs:
+  confirm:
+    if: >-
+      github.repository_id == '1503407516' &&
+      github.event.assignee.type == 'User' &&
+      github.event.assignee.login != github.repository_owner &&
+      github.event.issue.state == 'open'
+    permissions:
+      issues: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Thank the current assignee once per assignment
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NUMBER: ${{ github.event.issue.number }}
+          LOGIN: ${{ github.event.assignee.login }}
+          PERSON: ${{ github.event.assignee.id }}
+        run: |
+          set -euo pipefail
+          issue="repos/$GITHUB_REPOSITORY/issues/$NUMBER"
+          # Use the assignment event ID so reruns skip the same assignment.
+          event=$(gh api --paginate "$issue/events?per_page=100" |
+            jq -sr --argjson id "$PERSON" '
+              [ .[][] | select((.event == "assigned" or .event == "unassigned") and .assignee.id == $id) ]
+              | last | select(.event == "assigned") | .id')
+          [[ "$event" =~ ^[0-9]+$ ]] || { echo "No current assignment event found"; exit 0; }
+          marker="<!-- hrg-assignment:$event -->"
+          seen=$(gh api --paginate "$issue/comments?per_page=100" |
+            jq -sr --arg marker "$marker" 'any(.[][]; .user.login == "github-actions[bot]" and (.body | contains($marker)))')
+          [[ "$seen" == false ]] || exit 0
+          current=$(gh api "$issue")
+          jq -e --argjson id "$PERSON" --arg login "$LOGIN" '
+            .state == "open" and .locked == false and (has("pull_request") | not) and
+            any(.assignees[]; .id == $id and .login == $login)' <<< "$current" >/dev/null || exit 0
+          next="Please link your PR to #$NUMBER and include a focused test showing the expected behavior."
+          if jq -e 'any(.labels[]; .name | test("^(docs|documentation)$"; "i"))' <<< "$current" >/dev/null; then
+            next="Please link your PR to #$NUMBER and check that the documented steps and examples work."
+          elif [[ "$NUMBER" == 166 ]]; then
+            next="Please share a sanitized example here and say whether we may publish it."
+          fi
+          message="Thanks for volunteering, @$LOGIN! You're assigned to #$NUMBER. $next If anything is unclear, feel free to ask here."
+          gh api "$issue/comments" --method POST -f body="$message"$'\n\n'"$marker" --jq '.html_url'

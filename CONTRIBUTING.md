@@ -25,6 +25,12 @@ You can also [share a sanitized local or real-world screenshot and reproducible 
 
 A useful first contribution is a focused test for an uncovered HTTP edge case. Check the [issue list](https://github.com/ppsudipta/HTTP-Release-Gate/issues) for suggestions.
 
+## Claim an issue
+
+On an open, unassigned issue labelled **help wanted** or **good first issue**, post `/assign` or `/claim` as a new comment by itself. Wait for confirmation before starting. Use `/unassign` to release your own assignment. Commands cannot name another person. Editing an old comment does not run a command.
+
+If someone has already expressed interest, there is linked work, or the thread needs review, a maintainer will check it. You can also volunteer in your own words. Please avoid repeated commands. Deferred work and the shared screenshot thread #166 are excluded from automatic claims.
+
 ## Where to make a change
 
 The runtime lives in `http_release_gate/`. Start with `cli.py` for decisions, `request.py` for input validation and `report.py` for the HTML report. The composite Action passes inputs through `tools/action_gate.py`. Examples and local HTTP fixtures live in `examples/` and `tests/`.

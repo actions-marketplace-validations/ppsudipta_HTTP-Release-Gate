@@ -1,0 +1,139 @@
+name: Issue commands
+on:
+  issue_comment:
+    types: [created]
+permissions: {}
+jobs:
+  command:
+    if: >-
+      github.repository_id == '1503407516' &&
+      !github.event.issue.pull_request &&
+      github.event.issue.state == 'open' &&
+      github.event.comment.user.type == 'User' &&
+      github.run_attempt == '1' &&
+      contains(fromJSON('["/assign","/claim","/unassign"]'), github.event.comment.body)
+    concurrency:
+      group: issue-command-${{ github.event.issue.number }}
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      issues: write
+      pull-requests: read
+    steps:
+      - name: Check the live issue and apply a self-service command
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 -I - <<'PY'
+          import json
+          import os
+          import subprocess
+          from pathlib import Path
+
+          def api(path, method="GET", **fields):
+              args = ["gh", "api", path, "--method", method]
+              if fields:
+                  args.extend(["--input", "-"])
+              result = subprocess.run(args, input=json.dumps(fields) if fields else None,
+                                      text=True, capture_output=True, timeout=30)
+              if result.returncode:
+                  raise RuntimeError("GitHub request failed. Check live issue before retrying.")
+              return json.loads(result.stdout)
+
+          def handle(event):
+              original = event["comment"]
+              command = original["body"]
+              user = original["user"]
+              login, person = user["login"], user["id"]
+              number = event["issue"]["number"]
+              issue = f"repos/ppsudipta/HTTP-Release-Gate/issues/{number}"
+              if (command not in ("/claim", "/assign", "/unassign") or user["type"] != "User"
+                      or "pull_request" in event["issue"] or event["sender"]["id"] != person):
+                  return "Ignored"
+              release = command == "/unassign"
+              initial = {a["id"] for a in event["issue"]["assignees"]}
+              if (release and person not in initial) or (not release and initial):
+                  return "No change to existing assignment"
+              timeline = api(issue + "/timeline?per_page=100")
+              if len(timeline) >= 100:
+                  return "Review long thread"
+              if any(e["event"] in ("assigned", "unassigned") and
+                     e["created_at"] >= original["created_at"] for e in timeline):
+                  return "Review newer assignment activity"
+              if not release:
+                  if number == 166 or any(e["event"] in ("connected", "referenced") for e in timeline):
+                      return "Review shared issue or directly linked work"
+                  for entry in timeline:
+                      if entry["event"] == "cross-referenced":
+                          source = (entry.get("source") or {}).get("issue")
+                          if not source or ("pull_request" in source and source.get("state") != "closed"):
+                              return "Review active PR or unknown reference"
+                  query = """query($n:Int!) {
+                    repository(owner:"ppsudipta", name:"HTTP-Release-Gate") {
+                      issue(number:$n) { closedByPullRequestsReferences(first:1, includeClosedPrs:true) { totalCount } }
+                    }
+                  }"""
+                  response = api("graphql", "POST", query=query, variables={"n": number})
+                  if response.get("errors") or response["data"]["repository"]["issue"][
+                          "closedByPullRequestsReferences"]["totalCount"]:
+                      return "Review linked work"
+
+              comments = api(issue + "/comments?per_page=100")
+              if not comments or len(comments) >= 100:
+                  return "Review missing or long conversation"
+              last = comments[-1]
+              if (last["id"] != original["id"] or last["user"]["id"] != person
+                      or last["body"] != command or last["updated_at"] != original["created_at"]):
+                  return "Review changed or superseded command"
+              if not release:
+                  # Treat free text as possible interest. Never guess who has priority.
+                  pending = set()
+                  for comment in comments[:-1]:
+                      author = comment["user"]
+                      if author["login"] == "github-actions[bot]":
+                          continue
+                      if comment["updated_at"] != comment["created_at"]:
+                          return "Review edited discussion"
+                      if comment["body"] in ("/assign", "/claim"):
+                          pending.add(author["id"])
+                      elif comment["body"] == "/unassign":
+                          pending.discard(author["id"])
+                      else:
+                          return "Review earlier discussion"
+                  if pending - {person}:
+                      return "Review competing volunteers"
+
+              current = api(issue)
+              if ("pull_request" in current or current["state"] != "open" or current["locked"]
+                      or current["comments"] != len(comments)
+                      or {a["id"] for a in current["assignees"]} != initial):
+                  return "Review changed issue"
+              labels = {label["name"].lower() for label in current["labels"]}
+              if not release and (not labels & {"good first issue", "help wanted"}
+                                  or any(word in label for word in ("defer", "blocked", "security", "hold",
+                                                                    "in progress", "triage", "wontfix")
+                                         for label in labels)):
+                  return "Review eligibility labels"
+
+              # Add/remove only the commenter. Never replace the full assignee list.
+              api(issue + "/assignees", "DELETE" if release else "POST", assignees=[login])
+              after = api(issue)
+              expected = initial - {person} if release else {person}
+              if ({a["id"] for a in after["assignees"]} != expected or after["state"] != "open"
+                      or after["locked"]):
+                  raise RuntimeError("Assignment changed or was rejected. Maintainer review required.")
+              if release:
+                  message = f"Thanks for letting us know, @{login}! Your assignment on #{number} has been removed."
+              else:
+                  step = ("check the documented steps and examples" if labels & {"docs", "documentation"}
+                          else "include a focused test for the expected behavior")
+                  message = (f"Thanks for volunteering, @{login}! You're assigned to #{number}. "
+                             f"Please link your PR to #{number} and {step}. Feel free to ask questions here.")
+              # GITHUB_TOKEN changes do not dispatch the issues.assigned workflow.
+              api(issue + "/comments", "POST", body=message + f"\n\n<!-- hrg-command:{original['id']} -->")
+              return "Verified and confirmed"
+
+          if __name__ == "__main__":
+              print(handle(json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())))
+          PY
