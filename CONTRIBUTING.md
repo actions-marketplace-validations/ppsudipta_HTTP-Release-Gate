@@ -31,6 +31,12 @@ On an open, unassigned issue labelled **help wanted** or **good first issue**, p
 
 If someone has already expressed interest, there is linked work, or the thread needs review, a maintainer will check it. You can also volunteer in your own words. Please avoid repeated commands. Deferred work and the shared screenshot thread #166 are excluded from automatic claims.
 
+## Quick answers
+
+On an open issue, post one standalone command in a new comment. Use `/help` for the list, `/setup` for local installation, `/test` for the test command, `/contribute` for the contribution guide, `/roadmap` for planned features, `/docs` for usage, or `/certificate` for recognition details. These commands return instructions and links. They do not run your code.
+
+After seven quiet days, the bot may ask an assignee for an update once. It never removes an assignment for inactivity.
+
 ## Where to make a change
 
 The runtime lives in `http_release_gate/`. Start with `cli.py` for decisions, `request.py` for input validation and `report.py` for the HTML report. The composite Action passes inputs through `tools/action_gate.py`. Examples and local HTTP fixtures live in `examples/` and `tests/`.

@@ -1,0 +1,168 @@
+name: Contributor help
+on:
+  issue_comment:
+    types: [created]
+  schedule:
+    - cron: '47 19 * * *' # 01:17 IST
+permissions: {}
+jobs:
+  faq:
+    if: >-
+      github.repository_id == '1503407516' &&
+      github.event_name == 'issue_comment' &&
+      !github.event.issue.pull_request &&
+      github.event.issue.state == 'open' &&
+      github.event.comment.user.type == 'User' &&
+      github.run_attempt == '1' &&
+      contains(fromJSON('["/help","/setup","/test","/contribute","/roadmap","/docs","/certificate"]'), github.event.comment.body)
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      issues: write
+    concurrency: faq-${{ github.event.comment.id }}
+    steps:
+      - name: Answer an exact command on an open issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 -I - <<'PY'
+          import json
+          import os
+          import subprocess
+          from pathlib import Path
+
+          root = "https://github.com/ppsudipta/HTTP-Release-Gate/blob/main/"
+          guide = f"[contribution guide]({root}CONTRIBUTING.md)"
+          answers = {
+              "/help": "Use `/assign` or `/claim` to volunteer, and `/unassign` to withdraw. "
+                       "Post one command per comment. Other commands: `/setup`, `/test`, `/contribute`, "
+                       "`/roadmap`, `/docs`, `/certificate`.",
+              "/setup": f"From a local checkout, use Python 3.10+ in a virtual environment. "
+                        f"Run `python3 -m pip install -e '.[dev]'`. See the {guide}.",
+              "/test": f"From the repository root, run `python3 -m unittest discover -s tests -v`. "
+                       f"Use synthetic data and loopback servers. See the {guide} for additional checks.",
+              "/contribute": f"Check related issues and PRs, agree on scope, and wait for assignment "
+                             f"before starting. Include a focused test and link the issue. See the {guide}.",
+              "/roadmap": f"See the [roadmap and planned features]({root}ROADMAP.md).",
+              "/docs": f"See the [quick start]({root}README.md) and [CLI reference]({root}docs/usage.md).",
+              "/certificate": "Eligible first merged contributions receive a certificate of appreciation. "
+                              "Check the merged PR for the download link. Sign in and save it within 90 days. "
+                              "This is community recognition, not a professional certification.",
+          }
+          event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
+          comment = event["comment"]
+          command = comment["body"]
+          if command not in answers or "pull_request" in event["issue"]:
+              raise SystemExit
+          api = "repos/ppsudipta/HTTP-Release-Gate/issues"
+          issue = f"{api}/{event['issue']['number']}"
+
+          def read(path):
+              return json.loads(subprocess.check_output(["gh", "api", path]))
+
+          live = read(f"{api}/comments/{comment['id']}")
+          current = read(issue)
+          if (live["body"] != command or live["updated_at"] != comment["created_at"]
+                  or live["user"]["id"] != comment["user"]["id"] or current["state"] != "open"
+                  or current["locked"] or "pull_request" in current):
+              raise SystemExit
+          body = answers[command] + f"\n\n<!-- hrg-faq:{comment['id']} -->"
+          subprocess.run(["gh", "api", issue + "/comments", "--method", "POST", "-f", "body=" + body,
+                          "--silent"], check=True)
+          PY
+
+  reminders:
+    if: >-
+      github.repository_id == '1503407516' && github.event_name == 'schedule' &&
+      github.ref == 'refs/heads/main' && github.run_attempt == '1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    concurrency: hrg-inactivity-reminders
+    permissions:
+      issues: write
+      pull-requests: read
+    steps:
+      - name: Check in once after seven inactive days on assigned issues
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 -I - <<'PY'
+          import datetime as dt
+          import json
+          import subprocess
+
+          root = "repos/ppsudipta/HTTP-Release-Gate/issues"
+          cutoff = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=7)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+          def read(path):
+              return json.loads(subprocess.check_output(["gh", "api", path], timeout=40))
+
+          def eligible(item):
+              if ("pull_request" in item or item["state"] != "open" or item["locked"]
+                      or item["number"] == 166 or item["updated_at"] > cutoff
+                      or len(item["assignees"]) != 1 or item["comments"] >= 100):
+                  return False
+              person = item["assignees"][0]
+              labels = {label["name"].lower() for label in item["labels"]}
+              return (person["type"] == "User" and person["login"] != "ppsudipta"
+                      and bool(labels & {"help wanted", "good first issue"})
+                      and not any(term in label for label in labels for term in
+                                  ("security", "blocked", "hold", "defer", "wontfix", "triage")))
+
+          def remind(item):
+              if not eligible(item):
+                  return False
+              person = item["assignees"][0]
+              path = f"{root}/{item['number']}"
+              timeline = read(path + "/timeline?per_page=100")
+              if len(timeline) >= 100 or any(e["event"] in ("connected", "referenced") for e in timeline):
+                  return False
+              for event in timeline:
+                  if event["event"] == "cross-referenced":
+                      source = (event.get("source") or {}).get("issue")
+                      if not source or "pull_request" in source:
+                          return False
+              assignments = [e for e in timeline if e["event"] in ("assigned", "unassigned")
+                             and (e.get("assignee") or {}).get("id") == person["id"]]
+              if not assignments or assignments[-1]["event"] != "assigned" or assignments[-1]["created_at"] > cutoff:
+                  return False
+              marker = f"<!-- hrg-check-in:{assignments[-1]['id']} -->"
+              comments = read(path + "/comments?per_page=100")
+              if len(comments) != item["comments"] or any(
+                      c["user"]["login"] == "github-actions[bot]" and marker in c["body"] for c in comments):
+                  return False
+              if comments and comments[-1]["user"]["id"] == person["id"] and "?" in comments[-1]["body"]:
+                  return False
+              query = """query($n:Int!) { repository(owner:"ppsudipta",name:"HTTP-Release-Gate") {
+                issue(number:$n) { closedByPullRequestsReferences(first:1) { totalCount } }
+              } }"""
+              result = json.loads(subprocess.check_output(["gh", "api", "graphql", "-f", "query=" + query,
+                                  "-F", f"n={item['number']}"], timeout=40))
+              if result.get("errors") or result["data"]["repository"]["issue"]["closedByPullRequestsReferences"]["totalCount"]:
+                  return False
+              current = read(path)
+              if (not eligible(current) or current["updated_at"] != item["updated_at"]
+                      or current["assignees"][0]["id"] != person["id"]):
+                  return False
+              body = (f"Hi @{person['login']}, how is this issue going? If you're stuck, please share where "
+                      "you need help. If you no longer have time, you can comment `/unassign` to release it."
+                      f"\n\n{marker}")
+              subprocess.run(["gh", "api", path + "/comments", "--method", "POST", "-f", "body=" + body,
+                              "--silent"], check=True, timeout=40)
+              return True
+
+          if __name__ == "__main__":
+              page = 1
+              sent = 0
+              while sent < 5:
+                  items = read(f"{root}?state=open&sort=created&direction=asc&per_page=100&page={page}")
+                  for item in items:
+                      if remind(item):
+                          sent += 1
+                      if sent >= 5:
+                          break
+                  if len(items) < 100:
+                      break
+                  page += 1
+              print(f"Reminders sent: {sent}")
+          PY

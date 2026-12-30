@@ -123,3 +123,25 @@ jobs:
           with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as summary:
               print('\n\n'.join(lines), file=summary)
           PY
+
+  queue:
+    if: github.repository_id == '1503407516' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+      issues: read
+      pull-requests: read
+      checks: read
+      statuses: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/triage.py
+          sparse-checkout-cone-mode: false
+      - name: Compare public metadata with a successful main snapshot
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I .github/triage.py

@@ -1,6 +1,6 @@
 # Maintainer automation
 
-On main, open **Actions → Maintainer digest → Run workflow** or inspect the daily run around 01:57 IST. Scheduled starts can be delayed. Read the job summary and warnings. This report is public. It uses the repository token, checks out no code and publishes no comment text.
+On main, open **Actions → Maintainer digest → Run workflow** or inspect the daily run around 01:57 IST. Scheduled starts can be delayed. Read the job summary and warnings. This report is public. It uses a read-only repository token and publishes no comment text. The queue job checks out only the trusted triage script from the main run revision.
 
 * Inspect open PRs for conflicts, draft status and review decisions. UNKNOWN needs another check. Continue to inspect required CI, reviews and the current diff before merging.
 * The last ordinary comment from someone other than the owner or Actions bot is a possible reply. Read the full conversation including inline reviews. Seven days without an update is a reminder for the maintainer to check in.
@@ -13,7 +13,7 @@ On main, open **Actions → Maintainer digest → Run workflow** or inspect the 
 
 ## Handoff
 
-Keep the existing scheduler until a real digest has been compared with GitHub and a qualifying welcome has been observed. Never give a coding assistant a repository token. Optional Copilot Free work includes drafting synthetic test fixtures, examples and spelling corrections. Review the diff and run the checks in CONTRIBUTING.md before accepting suggestions. Keep security, publishing, approvals and merges under maintainer control.
+Keep a full scan on the first maintenance run and at least weekly. Never give a coding assistant a repository token. Optional Copilot Free work includes drafting synthetic test fixtures, examples and spelling corrections. Review the diff and run the checks in CONTRIBUTING.md before accepting suggestions. Keep security, publishing, approvals and merges under maintainer control.
 
 ## Assignment confirmations
 
@@ -28,3 +28,13 @@ Assign through GitHub or the maintainer integration after checking earlier claim
 Claims require a help wanted or good first issue label. Prior free text, competing claims, commit references, active PR mentions, directly linked PRs, restricted labels, #166 and threads reaching the 100-item comment or timeline limit go to regular maintainer review. The job logs its decision without quoting contributor input. It does not parse natural language. An unassigned volunteer can withdraw a pending request with `/unassign` even though there is no assignment to remove.
 
 The final read and GitHub write are separate operations. Concurrent manual edits can still race. Inspect failed runs for changed assignments or missing comments. Reruns skip writes. Check the live thread before taking action. Disable **Issue commands** to pause self-service independently of manual assignment confirmations.
+
+## Change queue and recovery
+
+The daily digest includes a read-only **queue** job. Its logs store one `HRG_SNAPSHOT_V1` metadata record and a compact `HRG_QUEUE_V1` report. GitHub retains those observations under the repository log retention policy. A snapshot is not proof that a maintainer finished a task. The job selects a successful main snapshot from 48 hours to six days ago, allowing overlap between checks. No usable history means all open items are included. No external storage, writable branch, or personal token is required.
+
+Use a recent successful report only when the baseline predates the last completed review. Check newer activity after the report's start time, include outstanding work and recheck live PR status before acting. Fall back to a full scan on a coverage gap, missing logs, invalid data or uncertain state. Retain regular full reviews for old questions. Changed issues, closed items, new PR revisions, review thread activity and CI rollups affect the queue. Draft, conflict, failed CI and owner flags prioritize review. They never authorize merging. Path matching is advisory, not an exhaustive security check. An incomplete thread list needs a full PR review. Always verify required checks on the exact live revision.
+
+## Contributor help
+
+The **Contributor help** workflow answers the seven commands in CONTRIBUTING.md on open issues only. It never runs contributor code. At 01:17 IST it checks up to five eligible reminders per day, once per assignment after seven quiet days. It skips shared, locked, blocked, deferred or sensitive work, owner and bot assignments, long discussions, visible PR work, and outstanding questions ending in a question mark from the current assignee. It never closes or reassigns issues. Disable this workflow to pause both features. Missed or edited commands can be posted as a fresh comment.
