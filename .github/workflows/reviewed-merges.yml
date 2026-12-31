@@ -1,0 +1,142 @@
+name: Merge reviewed pull requests
+on:
+  schedule:
+    - cron: '27 20 * * *'
+permissions: {}
+concurrency:
+  group: reviewed-merges
+  cancel-in-progress: false
+jobs:
+  merge:
+    if: github.repository_id == '1503407516' && github.ref == 'refs/heads/main' && github.run_attempt == '1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    permissions:
+      contents: write
+      pull-requests: write
+      actions: read
+      checks: read
+      statuses: read
+    steps:
+      - name: Verify live review and CI metadata without checking out PR code
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 -I - <<'PY'
+          import json
+          import subprocess
+
+          ROOT = "repos/ppsudipta/HTTP-Release-Gate"
+          REQUIRED = {"HTTP Release Gate": {"loopback-tests", "kubernetes-gate", "pr-summary"},
+                      "Windows smoke checks": {"portable-cli"}}
+          QUERY = """query($n:Int!) {
+            repository(owner:"ppsudipta", name:"HTTP-Release-Gate") {
+              pullRequest(number:$n) {
+                state isDraft baseRefName baseRefOid headRefOid mergeStateStatus reviewDecision
+                reviewRequests(first:1) { totalCount }
+                reviewThreads(first:100) { pageInfo { hasNextPage } nodes { isResolved } }
+                latestReviews(first:100) { pageInfo { hasNextPage }
+                  nodes { author { login } state commit { oid } } }
+                commits(last:1) { nodes { commit { oid statusCheckRollup { state } } } }
+                files(first:100) { pageInfo { hasNextPage } nodes { path } }
+              }
+            }
+          }"""
+
+          def api(path, method="GET", **data):
+              cmd = ["gh", "api", path, "--method", method]
+              if data:
+                  cmd += ["--input", "-"]
+              result = subprocess.run(cmd, input=json.dumps(data) if data else None,
+                                      capture_output=True, text=True, timeout=25, check=True)
+              response = json.loads(result.stdout)
+              if isinstance(response, dict) and response.get("errors"):
+                  raise RuntimeError("Incomplete GitHub data")
+              return response
+
+          def eligible(pr):
+              if (not pr or pr["state"] != "OPEN" or pr["isDraft"] or pr["baseRefName"] != "main"
+                      or pr["mergeStateStatus"] != "CLEAN" or pr["reviewRequests"]["totalCount"]
+                      or pr["reviewDecision"] not in (None, "APPROVED")):
+                  return False
+              if any(pr[k]["pageInfo"]["hasNextPage"] for k in ("reviewThreads", "latestReviews", "files")):
+                  return False
+              if any(not t["isResolved"] for t in pr["reviewThreads"]["nodes"]):
+                  return False
+              sha = pr["headRefOid"]
+              reviews = pr["latestReviews"]["nodes"]
+              if any(r["state"] == "CHANGES_REQUESTED" for r in reviews):
+                  return False
+              if not any((r["author"] or {}).get("login") == "ppsudipta" and r["state"] == "APPROVED"
+                         and (r["commit"] or {}).get("oid") == sha for r in reviews):
+                  return False
+              commit = pr["commits"]["nodes"][-1]["commit"]
+              return (commit["oid"] == sha and (commit["statusCheckRollup"] or {}).get("state") == "SUCCESS"
+                      and bool(pr["files"]["nodes"]) and all(safe(f["path"]) for f in pr["files"]["nodes"]))
+
+          def safe(path):
+              path = path.lower()
+              return (not path.startswith((".", "tools/", "scripts/", "deploy/"))
+                      and not any(s in path for s in ("security", "permission", "auth", "secret", "publish",
+                          "deploy", "release.yml", "dockerfile", "requirements", "pyproject", "setup.",
+                          "dependencies", "package.json", ".lock", "codeowners", "credential", "token")))
+
+          def green(n, sha):
+              result = api(f"{ROOT}/actions/runs?event=pull_request&head_sha={sha}&per_page=100")
+              runs = result["workflow_runs"]
+              if result["total_count"] != len(runs):
+                  return False
+              for name, required in REQUIRED.items():
+                  matches = [r for r in runs if r["name"] == name and r["head_sha"] == sha
+                             and (not r["pull_requests"] or any(p["number"] == n for p in r["pull_requests"]))]
+                  if not matches:
+                      return False
+                  run = max(matches, key=lambda r: r["id"])
+                  if run["conclusion"] != "success":
+                      return False
+                  jobs = api(f"{ROOT}/actions/runs/{run['id']}/jobs?per_page=100")
+                  if jobs["total_count"] != len(jobs["jobs"]):
+                      return False
+                  if not required <= {j["name"] for j in jobs["jobs"] if j["conclusion"] == "success"}:
+                      return False
+              return True
+
+          def live(n):
+              return api("graphql", "POST", query=QUERY, variables={"n": n})["data"]["repository"]["pullRequest"]
+
+          def main():
+              page = 1
+              while True:
+                  pulls = api(f"{ROOT}/pulls?state=open&base=main&sort=created&direction=asc&per_page=100&page={page}")
+                  for item in pulls:
+                      n = item["number"]
+                      pr = live(n)
+                      if not eligible(pr):
+                          continue
+                      sha = pr["headRefOid"]
+                      files = api(f"{ROOT}/pulls/{n}/files?per_page=100")
+                      if (len(files) != len(pr["files"]["nodes"]) or
+                              any(not safe(f.get("previous_filename", f["filename"])) for f in files)):
+                          continue
+                      if api(f"{ROOT}/compare/{pr['baseRefOid']}...{sha}?per_page=1")["status"] != "ahead":
+                          continue
+                      if not green(n, sha):
+                          continue
+                      last = live(n)
+                      if not eligible(last) or last["headRefOid"] != sha or last["baseRefOid"] != pr["baseRefOid"]:
+                          continue
+                      if api(ROOT + "/commits/main")["sha"] != pr["baseRefOid"]:
+                          return
+                      result = api(f"{ROOT}/pulls/{n}/merge", "PUT", sha=sha, merge_method="merge")
+                      if not result["merged"]:
+                          raise RuntimeError("Merge refused")
+                      print(f"Merged #{n} at {result['sha']}")
+                      return
+                  if len(pulls) < 100:
+                      print("No eligible pull requests")
+                      return
+                  page += 1
+
+          if __name__ == "__main__":
+              main()
+          PY

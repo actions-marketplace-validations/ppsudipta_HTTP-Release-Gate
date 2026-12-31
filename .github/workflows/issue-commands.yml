@@ -11,7 +11,11 @@ jobs:
       github.event.issue.state == 'open' &&
       github.event.comment.user.type == 'User' &&
       github.run_attempt == '1' &&
-      contains(fromJSON('["/assign","/claim","/unassign"]'), github.event.comment.body)
+      (contains(fromJSON('["/assign","/claim","/unassign"]'), github.event.comment.body) ||
+       startsWith(github.event.comment.body, 'I ') ||
+       startsWith(github.event.comment.body, 'I''d ') ||
+       startsWith(github.event.comment.body, 'Please ') ||
+       startsWith(github.event.comment.body, 'Can '))
     concurrency:
       group: issue-command-${{ github.event.issue.number }}
       cancel-in-progress: false
@@ -41,6 +45,18 @@ jobs:
                   raise RuntimeError("GitHub request failed. Check live issue before retrying.")
               return json.loads(result.stdout)
 
+          def is_claim(body):
+              return body in ("/claim", "/assign") or body.lower().removesuffix(".").removesuffix("!") in {
+                  "i want to work on this",
+                  "i want to work on this issue",
+                  "i'd like to work on this",
+                  "i would like to work on this",
+                  "please assign this to me",
+                  "please assign me this issue",
+                  "can i work on this?",
+                  "can you assign this to me?",
+              }
+
           def handle(event):
               original = event["comment"]
               command = original["body"]
@@ -48,7 +64,7 @@ jobs:
               login, person = user["login"], user["id"]
               number = event["issue"]["number"]
               issue = f"repos/ppsudipta/HTTP-Release-Gate/issues/{number}"
-              if (command not in ("/claim", "/assign", "/unassign") or user["type"] != "User"
+              if ((command != "/unassign" and not is_claim(command)) or user["type"] != "User"
                       or "pull_request" in event["issue"] or event["sender"]["id"] != person):
                   return "Ignored"
               release = command == "/unassign"
@@ -95,7 +111,7 @@ jobs:
                           continue
                       if comment["updated_at"] != comment["created_at"]:
                           return "Review edited discussion"
-                      if comment["body"] in ("/assign", "/claim"):
+                      if is_claim(comment["body"]):
                           pending.add(author["id"])
                       elif comment["body"] == "/unassign":
                           pending.discard(author["id"])

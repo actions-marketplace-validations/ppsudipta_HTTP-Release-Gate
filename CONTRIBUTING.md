@@ -29,7 +29,7 @@ A useful first contribution is a focused test for an uncovered HTTP edge case. C
 
 On an open, unassigned issue labelled **help wanted** or **good first issue**, post `/assign` or `/claim` as a new comment by itself. Wait for confirmation before starting. Use `/unassign` to release your own assignment. Commands cannot name another person. Editing an old comment does not run a command.
 
-If someone has already expressed interest, there is linked work, or the thread needs review, a maintainer will check it. You can also volunteer in your own words. Please avoid repeated commands. Deferred work and the shared screenshot thread #166 are excluded from automatic claims.
+If someone has already expressed interest, there is linked work, or the thread needs review, a maintainer will check it. A standalone comment such as "I want to work on this" or "Please assign this to me" uses the same automatic checks as `/claim`. Other wording may need manual review. Please avoid repeated commands. Deferred work and the shared screenshot thread #166 are excluded from automatic claims.
 
 ## Quick answers
 
